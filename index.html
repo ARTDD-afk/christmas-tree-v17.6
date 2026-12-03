@@ -1197,7 +1197,7 @@ function drawText(T){
   const u = clamp((T - TL.textStart) / (TL.textEnd - TL.textStart), 0, 1);
   const e = easeOutCubic(u);
   const alpha = e;
-  const y = 806 + (1 - e) * 22;
+  const y = 792 + (1 - e) * 22;
 
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
@@ -1228,6 +1228,34 @@ function drawText(T){
   ctx.moveTo(CX - lw - 120, y + 4); ctx.lineTo(CX - 120, y + 4);
   ctx.moveTo(CX + 120, y + 4); ctx.lineTo(CX + lw + 120, y + 4);
   ctx.stroke();
+
+  /* 副标题：圣诞快乐 2026 */
+  const u2 = clamp((T - TL.textStart - 600) / ((TL.textEnd - TL.textStart) * 0.8), 0, 1);
+  const e2 = easeOutCubic(u2);
+  if (e2 > 0.001){
+    const y2 = 852 + (1 - e2) * 12;
+    ctx.textBaseline = 'middle';
+    ctx.font = '500 31px "Songti SC","Noto Serif SC","STSong","SimSun","Microsoft YaHei",serif';
+    const lsup = ('letterSpacing' in ctx);
+    if (lsup) ctx.letterSpacing = '6px';
+
+    ctx.globalAlpha = e2 * 0.42;
+    ctx.fillStyle = 'rgba(255,206,124,1)';
+    ctx.filter = 'blur(7px)';
+    ctx.fillText('圣诞快乐 2026', CX, y2);
+    ctx.filter = 'none';
+
+    const g2 = ctx.createLinearGradient(CX - 170, 0, CX + 170, 0);
+    g2.addColorStop(0,    '#e6bd76');
+    g2.addColorStop(0.45, '#fff8e6');
+    g2.addColorStop(0.55, '#fffdf7');
+    g2.addColorStop(1,    '#e6bd76');
+    ctx.fillStyle = g2;
+    ctx.globalAlpha = e2 * 0.95;
+    ctx.fillText('圣诞快乐 2026', CX, y2);
+
+    if (lsup) ctx.letterSpacing = '0px';
+  }
   ctx.restore();
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
