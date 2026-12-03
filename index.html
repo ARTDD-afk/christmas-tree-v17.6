@@ -272,22 +272,34 @@ const parts = [];
 /* ---------- 挂饰 ---------- */
 const orn = [];
 (function(){
-  const types = ['photo','bell','photo','photo','flake','photo','photo','ball'];
-  for (let i = 0; i < TL.ornCount; i++){
-    const t = 0.07 + (i / (TL.ornCount - 1)) * 0.80 + rand(-0.02,0.02);
-    const side = (i % 2 === 0) ? -1 : 1;
-    const spread = (i % 5 === 4) ? rand(0, 0.45) : rand(0.62, 1.18);
-    const a = side * spread;
-    const r = treeRadius(t) * 0.92;
-    const kind = types[i % types.length];
+  const N = TL.ornCount;
+  const ORN_STEP = TAU / N;                    // 一圈均分：灯珠之间角度等距
+  /* 与 N 互质的步长：高度按这个步长跳着取，保证高度也均匀但不与角度同步成一条线 */
+  let stride = 7;
+  const gcd = (a,b) => b ? gcd(b, a % b) : a;
+  while (gcd(stride, N) !== 1) stride++;
+  /* 5 张照片等分插进灯珠序列，使其高度也彼此拉开 */
+  const photoSlot = [];
+  for (let k = 0; k < 5; k++) photoSlot.push(Math.round((k + 0.5) * N / 5) % N);
+  const restKinds = ['bell', 'flake', 'ball'];
+  let rk = 0;
+
+  for (let i = 0; i < N; i++){
+    const pi = photoSlot.indexOf(i);
+    const isPhoto = pi >= 0;
+    const kind = isPhoto ? 'photo' : restKinds[(rk++) % restKinds.length];
+    const hi = (i * stride) % N;              // 打散后的高度序号
+    const t   = clamp(0.10 + 0.76 * (hi + 0.5) / N + rand(-0.008, 0.008), 0.08, 0.90);
+    const ang = i * ORN_STEP + rand(-0.10, 0.10);
+    const r   = treeRadius(t) * (isPhoto ? rand(0.93, 0.99) : rand(0.84, 0.96));
     orn.push({
       kind: kind,
-      ang: a,
+      ang: ang,
       r: r,
       t: t,
       jy: 4,
-      size: kind === 'photo' ? rand(12.5, 16.5) : (kind === 'flake' ? rand(9, 13) : rand(9, 14)),
-      pi: i % 5,
+      size: isPhoto ? rand(13.5, 17) : (kind === 'flake' ? rand(9, 13) : rand(9, 14)),
+      pi: isPhoto ? pi : 0,
       color: kind === 'bell' ? 'gold'
             : kind === 'flake' ? 'champagne'
             : ['gold','amber','champagne'][i % 3],
@@ -666,7 +678,7 @@ function drawLake(T){
   ctx.globalCompositeOperation = 'source-over';
 }
 
-/* ---------- 起飞光带：两条平行螺旋 ---------- */
+/* ---------- 起飞光带：一条螺旋光带 ---------- */
 function drawRibbon(T){
   if (T < TL.liftStart - 60 || T > TL.growEnd + 480) return;
 
@@ -678,7 +690,6 @@ function drawRibbon(T){
   const BACKMAX = 2200;              // 最多回溯时长
   const MAXLEN = MOBILE ? 520 : 800; // 轨迹最大长度（px）
   const TURN = MOBILE ? 0.115 : 0.135; // 每像素弧长的相位增量 → 螺旋圈数
-  const GAP = 15.0;                   // 两股螺旋之间的恒定间距（平行，不交叉）
 
   /* ① 回溯星的历史轨迹 */
   const raw = [];
@@ -721,11 +732,11 @@ function drawRibbon(T){
 
   const p0 = starPos(T), p1 = starPos(T - 30);
   const spd = clamp(Math.hypot(p0.x - p1.x, p0.y - p1.y) / 30 / 0.85, 0, 1);
-  const baseA = (0.48 + 0.42 * spd) * fadeAll * ramp;
+  const baseA = (0.56 + 0.44 * spd) * fadeAll * ramp;
   const maxS = cl[cl.length-1].s || 1;
 
-  /* ⑤ 沿法向摆两条相位相同、间距恒定的曲线 → 两条平行螺旋 */
-  const A = [], B = [];
+  /* ⑤ 沿法向摆动一条曲线 → 一条螺旋 */
+  const A = [];
   for (let i = 0; i < cl.length; i++){
     const c = cl[i];
     const a0 = cl[Math.max(0, i-1)], a1 = cl[Math.min(cl.length-1, i+1)];
@@ -734,13 +745,11 @@ function drawRibbon(T){
     tx /= tl; ty /= tl;
     const nx = -ty, ny = tx;
     const u = c.s / maxS;
-    const amp = (1.6 + 8.0 * Math.pow(u, 0.8)) * twist;
+    const amp = (1.8 + 10.0 * Math.pow(u, 0.75)) * twist;
     const ph = c.s * TURN + T * 0.0034;
     const w = Math.cos(ph);                       // 前后面 → 亮度/粗细起伏
-    const o1 =  GAP * 0.5 + amp * w;
-    const o2 = -GAP * 0.5 + amp * w;
+    const o1 = amp * w;
     A.push({ x: c.x + nx * o1, y: c.y + ny * o1, z: w, u: u });
-    B.push({ x: c.x + nx * o2, y: c.y + ny * o2, z: w, u: u });
   }
 
   ctx.globalCompositeOperation = 'lighter';
@@ -761,21 +770,18 @@ function drawRibbon(T){
     }
   };
 
-  /* ⑥ 每股三层：柔光晕 → 中层 → 亮芯 */
-  for (const arr of [A, B]){
-    strand(arr, 13.0, '255,186,98', 0.17, 0.26);
-    if (!MOBILE) strand(arr, 6.0, '255,218,146', 0.46, 0.44);
-    strand(arr, 2.6, '255,250,234', 0.82, 0.30);
-  }
+  /* ⑥ 三层：柔光晕 → 中层 → 亮芯 */
+  strand(A, 16.0, '255,186,98', 0.23, 0.26);
+  if (!MOBILE) strand(A, 7.2, '255,218,146', 0.56, 0.44);
+  strand(A, 3.1, '255,250,234', 0.94, 0.30);
 
   /* ⑦ 尾部星砂，收尾不硬切 */
-  const tail = A[A.length-1];
   for (let k = 0; k < 5; k++){
     const u = 0.80 + 0.05 * k;
     const i = Math.min(A.length - 1, Math.floor(u * (A.length - 1)));
     const s = (1.6 + 3.0 * u) * (0.7 + 0.3 * spd);
     ctx.globalAlpha = baseA * 0.55 * (1 - u) * 2.4;
-    ctx.drawImage(SP.silver, B[i].x - s, B[i].y - s, s * 2, s * 2);
+    ctx.drawImage(SP.silver, A[i].x - s, A[i].y - s, s * 2, s * 2);
   }
 
   ctx.globalAlpha = 1;
