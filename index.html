@@ -48,7 +48,7 @@ const CX = 800;
 const BASE_Y = 646;          // 树底
 const TOP_Y  = 196;          // 树顶
 const HH     = BASE_Y - TOP_Y;
-const R      = 196;          // 树底半径
+const R      = 172;          // 树底半径（收窄一点，树形更修长）
 const HORIZON = 640;
 
 const TL = {
@@ -102,14 +102,35 @@ const SP = {
   warm   : glowSprite('255,240,214')
 };
 
+/* ---------- 圣诞树轮廓：层叠裙边 ---------- */
+const TIERS = 6;                        // 树身分层数
+function tierBump(t){
+  const f = ((t * TIERS) % 1 + 1) % 1;  // 0 = 本层下沿（最外），1 = 本层上沿（收进去）
+  return 1.10 - 0.22 * Math.pow(f, 0.85);
+}
+function treeRadius(t){                 // 带裙边的锥形轮廓
+  t = clamp(t, 0, 1);
+  const base = R * Math.pow(1 - t, 1.02);
+  const soft = clamp((1 - t) * 5.2, 0, 1);   // 顶部把裙边收掉，留出尖顶
+  const flare = 1 + 0.11 * Math.pow(clamp((0.3 - t) / 0.3, 0, 1), 1.4);  // 底部往下摆开
+  return base * flare * (1 + (tierBump(t) - 1) * soft);
+}
+function helixR(t){                     // 灯带/星轨：平滑锥与分层锥折中，避免硬折角
+  const smooth = R * Math.pow(1 - t, 1.02);
+  return smooth * 0.58 + treeRadius(t) * 0.42;
+}
+function droopY(a, t){                  // 伪 3D：朝前的部分往下垂一点，像枝条
+  return Math.sin(a) * (2 + 7 * (1 - t));
+}
+
 /* ---------- 螺旋骨架 ---------- */
 const TURNS = 3.2;
 const A0 = -0.55;
 function helix(t){
   t = clamp(t,0,1);
-  const r = R * Math.pow(1 - t, 0.95);
+  const r = helixR(t);
   const a = A0 + t * TAU * TURNS;
-  return { x: CX + Math.sin(a) * r, y: BASE_Y - HH * t, a: a, r: r, t: t };
+  return { x: CX + Math.sin(a) * r, y: BASE_Y - HH * t + droopY(a, t) * 0.6, a: a, r: r, t: t };
 }
 
 /* ---------- 星光路径（解析式） ---------- */
@@ -151,19 +172,30 @@ function starPos(t){
 const NP = MOBILE ? 900 : 1600;
 const parts = [];
 (function(){
-  for (let i = 0; i < NP; i++){
-    const t = i / NP;
-    const surf = Math.random() > 0.13;
-    const rMax = R * Math.pow(1 - t, 0.95);
-    const r = surf ? rMax * rand(0.93, 1.03) : rMax * Math.pow(Math.random(), 0.62);
+  /* 主体按高度均匀铺，另外每层裙边补一圈亮点，让"树枝分层"看得清 */
+  const ts = [];
+  for (let i = 0; i < NP; i++) ts.push(i / NP);
+  const edgeN = Math.round(NP * 0.075);
+  for (let k = 1; k <= TIERS - 1; k++){
+    const tE = k / TIERS + 0.012;
+    for (let j = 0; j < edgeN; j++) ts.push(clamp(tE + rand(-0.016, 0.026), 0, 1));
+  }
+
+  for (let i = 0; i < ts.length; i++){
+    const t = ts[i];
+    const isEdge = i >= NP;
+    const surf = isEdge ? true : Math.random() > 0.16;
+    const rMax = treeRadius(t);
+    const r = surf ? rMax * (isEdge ? rand(0.95, 1.00) : rand(0.94, 1.04))
+                   : rMax * Math.pow(Math.random(), 0.62);
     const a = Math.random() * TAU;
-    const bright = Math.random() < 0.12;
+    const bright = isEdge || Math.random() < 0.12;
     parts.push({
       t: t,
       x: CX + Math.sin(a) * r,
-      y: BASE_Y - HH * t + rand(-7, 7),
-      size: bright ? rand(4.6, 7.4) : rand(1.5, 3.2),
-      a: (bright ? rand(0.80, 1.0) : rand(0.34, 0.62)) * (surf ? 1 : 0.72),
+      y: BASE_Y - HH * t + droopY(a, t) + (isEdge ? rand(-2, 2) : rand(-4, 4)),
+      size: bright ? (isEdge ? rand(3.6, 5.8) : rand(4.6, 7.4)) : rand(1.5, 3.2),
+      a: (bright ? rand(0.80, 1.0) : rand(0.34, 0.62)) * (surf ? 1 : 0.80),
       hue: Math.random() < 0.14 ? 'ice' : (Math.random() < 0.12 ? 'pink' : 'silver'),
       ph: Math.random() * TAU,
       sp: rand(0.0011, 0.0026),
@@ -183,12 +215,12 @@ const orn = [];
     const side = (i % 2 === 0) ? -1 : 1;
     const spread = (i % 5 === 4) ? rand(0, 0.45) : rand(0.62, 1.18);
     const a = side * spread;
-    const r = R * Math.pow(1 - t, 0.95) * 1.03;
+    const r = treeRadius(t) * 0.92;
     const kind = types[i % types.length];
     orn.push({
       kind: kind,
       x: CX + Math.sin(a) * r,
-      y: BASE_Y - HH * t,
+      y: BASE_Y - HH * t + droopY(a, t) + 4,
       depth: 0.62 + 0.38 * (Math.cos(a) * 0.5 + 0.5),
       size: kind === 'flake' ? rand(9, 13) : rand(9, 14),
       color: kind === 'bell' ? 'gold'
@@ -383,12 +415,27 @@ function drawTree(T){
 
   const bodyA = clamp((T - TL.growStart - 900) / 1500, 0, 1);
   if (bodyA > 0){
-    const bg = ctx.createRadialGradient(0, 0, 20, 0, 0, R*1.5);
-    bg.addColorStop(0,   'rgba(150,200,255,'+(0.10*bodyA*pulse)+')');
-    bg.addColorStop(0.55,'rgba(120,170,240,'+(0.045*bodyA*pulse)+')');
+    /* 树体体积光：多层收窄的轮廓叠出软边，避免出现硬三角边 */
+    const cg = ctx.createLinearGradient(0, BASE_Y, 0, TOP_Y);
+    cg.addColorStop(0,    'rgba(105,175,238,0)');
+    cg.addColorStop(0.10, 'rgba(110,180,242,'+(0.06*bodyA*pulse)+')');
+    cg.addColorStop(0.55, 'rgba(125,188,246,'+(0.05*bodyA*pulse)+')');
+    cg.addColorStop(1,    'rgba(160,210,255,'+(0.015*bodyA*pulse)+')');
+    for (let k = 0; k < 7; k++){
+      const sc = 0.56 + k * 0.068;
+      ctx.beginPath();
+      for (let i = 0; i <= 64; i++){ const tt = i/64; ctx.lineTo(CX + treeRadius(tt)*sc, BASE_Y - HH*tt); }
+      for (let i = 64; i >= 0; i--){ const tt = i/64; ctx.lineTo(CX - treeRadius(tt)*sc, BASE_Y - HH*tt); }
+      ctx.closePath();
+      ctx.fillStyle = cg; ctx.fill();
+    }
+
+    const bg = ctx.createRadialGradient(0, 0, 20, 0, 0, R*1.6);
+    bg.addColorStop(0,   'rgba(150,200,255,'+(0.06*bodyA*pulse)+')');
+    bg.addColorStop(0.55,'rgba(120,170,240,'+(0.03*bodyA*pulse)+')');
     bg.addColorStop(1,   'rgba(90,140,220,0)');
     ctx.save(); ctx.translate(CX, BASE_Y - HH*0.34); ctx.scale(1, 1.15);
-    ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(0,0,R*1.5,0,TAU); ctx.fill(); ctx.restore();
+    ctx.fillStyle = bg; ctx.beginPath(); ctx.arc(0,0,R*1.6,0,TAU); ctx.fill(); ctx.restore();
   }
 
   for (const p of parts){
