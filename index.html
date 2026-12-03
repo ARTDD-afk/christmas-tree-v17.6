@@ -666,113 +666,63 @@ function drawLake(T){
   ctx.globalCompositeOperation = 'source-over';
 }
 
-/* ---------- 起飞光带：双螺旋 ---------- */
+/* ---------- 起飞光带：左右两条横向平行光带 ---------- */
 function drawRibbon(T){
   if (T < TL.liftStart - 60 || T > TL.growEnd + 420) return;
-  /* 先按时间回溯取轨迹点，再按「路径长度」裁切：飞得快尾巴就短、飞得慢也不会拖成一大圈 */
-  const raw = [];
-  for (let k = 2600; k >= 0; k -= 6){
-    const tt = T - k;
-    if (tt < TL.liftStart - 60) continue;
-    raw.push({ p: starPos(tt) });
-  }
-  const MAXLEN = 700;
-  const pts = [];
-  let acc = 0;
-  for (let i = raw.length - 1; i >= 0; i--){
-    if (i < raw.length - 1) acc += Math.hypot(raw[i].p.x - raw[i+1].p.x, raw[i].p.y - raw[i+1].p.y);
-    if (acc > MAXLEN) break;
-    pts.unshift({ p: raw[i].p, age: acc / MAXLEN });
-  }
-  if (pts.length < 4) return;
 
+  const p = starPos(T);
+  const q = starPos(T - 34);
+  const speed = Math.hypot(p.x - q.x, p.y - q.y) / 34;      // px/ms
   const fadeAll = T > TL.growEnd ? clamp(1 - (T - TL.growEnd) / 420, 0, 1) : 1;
+  const ramp = clamp((T - TL.liftStart) / 300, 0, 1);        // 起飞后渐入
+  if (fadeAll <= 0 || ramp <= 0) return;
 
-  /* 沿飞行轨迹取法向，两条股各偏 ±A·cos(相位)，相位随轨迹推进 → 交织成双螺旋 */
-  const TURNS = 2.6;
-  /* 轨迹越接近直线越展开螺旋；星绕圈阶段（轨迹打结）自动收到 0，避免缠成一团 */
-  let pathLen = 0;
-  for (let i = 1; i < pts.length; i++){
-    pathLen += Math.hypot(pts[i].p.x - pts[i-1].p.x, pts[i].p.y - pts[i-1].p.y);
-  }
-  const chord = Math.hypot(pts[pts.length-1].p.x - pts[0].p.x, pts[pts.length-1].p.y - pts[0].p.y);
-  const straight = pathLen > 1 ? clamp((chord / pathLen - 0.18) / 0.42, 0, 1) : 0;
-  const twist = Math.pow(straight, 0.55);
-
-  /* 先平滑一遍中心线，把轨迹上的小抖动滤掉，螺旋才缠得干净 */
-  const sm = [];
-  for (let i = 0; i < pts.length; i++){
-    let sx = 0, sy = 0, n = 0;
-    for (let j = Math.max(0, i - 5); j <= Math.min(pts.length - 1, i + 5); j++){
-      sx += pts[j].p.x; sy += pts[j].p.y; n++;
-    }
-    sm.push({ x: sx / n, y: sy / n, age: pts[i].age });
-  }
-
-  const A = [], B = [];
-  for (let i = 0; i < sm.length; i++){
-    const pa = sm[Math.max(0, i - 1)];
-    const pb = sm[Math.min(sm.length - 1, i + 1)];
-    let tx = pb.x - pa.x, ty = pb.y - pa.y;
-    const len = Math.hypot(tx, ty) || 1;
-    tx /= len; ty /= len;
-    const nx = -ty, ny = tx;
-    const age = sm[i].age;
-    const amp = (1.2 + 40 * Math.pow(age, 0.85)) * twist;
-    const ph  = age * TURNS * TAU + T * 0.0022;
-    const c = Math.cos(ph);
-    A.push({ x: sm[i].x + nx * amp * c, y: sm[i].y + ny * amp * c, age: age });
-    B.push({ x: sm[i].x - nx * amp * c, y: sm[i].y - ny * amp * c, age: age });
-  }
+  /* 速度越快拉得越长；静止时收成短须，不会凭空杵着两条长杠 */
+  const spd = clamp(speed / 0.85, 0, 1);
+  const wob = 0.92 + 0.08 * Math.sin(T * 0.006);
+  const lenL = (190 + 330 * spd) * wob;
+  const lenR = (190 + 330 * spd) * (1.84 - wob);
+  const gap = 9;                                             // 两条带的上下间距
+  const baseA = (0.42 + 0.46 * spd) * fadeAll * ramp;
 
   ctx.globalCompositeOperation = 'lighter';
 
-  /* ① 两条股的外层辉光 */
-  for (const st of [A, B]){
-    const col = (st === A) ? '255,198,110' : '176,212,255';
-    for (let i = 1; i < st.length; i++){
-      const a = st[i], b = st[i-1];
-      const k = Math.pow(1 - a.age, 1.2);
-      ctx.strokeStyle = 'rgba('+col+','+(0.24 * k * fadeAll)+')';
-      ctx.lineWidth = 1 + 11 * k + 4;
-      ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(a.x, a.y); ctx.stroke();
-    }
-  }
+  /* 一条锥形横向光带：从星的位置向 dir 方向延伸，越远越细越淡 */
+  const streak = function(x0, y0, dir, len, thick, a0, c0, c1){
+    if (len < 8 || a0 <= 0.004) return;
+    const gx = ctx.createLinearGradient(x0, y0, x0 + dir * len, y0);
+    gx.addColorStop(0,    'rgba(' + c0 + ',' + a0.toFixed(3) + ')');
+    gx.addColorStop(0.28, 'rgba(' + c1 + ',' + (a0 * 0.42).toFixed(3) + ')');
+    gx.addColorStop(1,    'rgba(' + c1 + ',0)');
+    ctx.fillStyle = gx;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 - thick);
+    ctx.lineTo(x0 + dir * len, y0 - thick * 0.12);
+    ctx.lineTo(x0 + dir * len, y0 + thick * 0.12);
+    ctx.lineTo(x0, y0 + thick);
+    ctx.closePath();
+    ctx.fill();
+  };
 
-  /* ② 两条股的内芯亮线 */
-  for (const st of [A, B]){
-    for (let i = 1; i < st.length; i++){
-      const a = st[i], b = st[i-1];
-      const k = Math.pow(1 - a.age, 2.0);
-      ctx.strokeStyle = 'rgba(255,252,238,'+(0.86 * k * fadeAll)+')';
-      ctx.lineWidth = 0.5 + 4.2 * k;
-      ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(a.x, a.y); ctx.stroke();
-    }
-  }
+  /* ① 外层柔光（左右各一条，上下错开 → 看起来是两条平行的横带） */
+  streak(p.x - 6, p.y - gap, -1, lenL, 9.0, baseA * 0.62, '255,206,132', '255,196,120');
+  streak(p.x + 6, p.y + gap,  1, lenR, 9.0, baseA * 0.62, '255,206,132', '255,196,120');
 
-  /* ③ 螺旋之间的横向「梯档」：每隔几段连一条，双螺旋的骨架感就出来了 */
-  for (let i = 1; i < A.length - 1; i += 3){
-    const k = Math.pow(1 - A[i].age, 1.7);
-    if (k < 0.02) continue;
-    ctx.strokeStyle = 'rgba(255,240,206,'+(0.16 * k * fadeAll)+')';
-    ctx.lineWidth = 0.5 + 1.4 * k;
-    ctx.beginPath(); ctx.moveTo(A[i].x, A[i].y); ctx.lineTo(B[i].x, B[i].y); ctx.stroke();
-  }
+  /* ② 内层亮芯 */
+  streak(p.x - 4, p.y - gap, -1, lenL * 0.94, 3.2, baseA, '255,252,236', '255,232,178');
+  streak(p.x + 4, p.y + gap,  1, lenR * 0.94, 3.2, baseA, '255,252,236', '255,232,178');
 
-  /* ④ 星砂：两条股上交替撒点 */
-  for (let i = 0; i < pts.length; i += 2){
-    const k = Math.pow(1 - pts[i].age, 1.8);
-    const sp = 1.4 + 5.4 * k;
-    for (const st of [A, B]){
-      ctx.globalAlpha = (0.12 + 0.66 * k) * fadeAll;
-      ctx.drawImage(SP.silver, st[i].x - sp, st[i].y - sp, sp * 2, sp * 2);
+  /* ③ 末端星砂，收尾不至于一刀切 */
+  for (let s = -1; s <= 1; s += 2){
+    const ln = s < 0 ? lenL : lenR;
+    const yy = p.y + s * gap;
+    for (let k = 0; k < 4; k++){
+      const u = 0.42 + 0.19 * k;
+      if (u > 1) break;
+      const sp = (1.2 + 3.4 * (1 - u)) * (0.7 + 0.3 * spd);
+      ctx.globalAlpha = baseA * 0.7 * (1 - u);
+      ctx.drawImage(SP.silver, p.x + s * (ln * u) - sp, yy - sp, sp * 2, sp * 2);
     }
-    const ang = i * 2.399;
-    const off = 14 + 46 * pts[i].age;
-    ctx.globalAlpha = 0.18 * k * fadeAll;
-    ctx.drawImage(SP.ice,
-      pts[i].p.x + Math.cos(ang) * off - 3,
-      pts[i].p.y + Math.sin(ang) * off * 0.7 - 3, 6, 6);
   }
 
   ctx.globalAlpha = 1;
