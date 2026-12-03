@@ -131,7 +131,7 @@ const FOW_MAXW = 0.34;                  // 放大后卡片最大宽度（屏宽�
 SP.rose   = glowSprite('255,148,170');
 SP.violet = glowSprite('180,156,255');
 SP.aqua   = glowSprite('150,236,255');
-const FGRAD = ['champagne', 'warm', 'gold', 'amber', 'rose', 'violet', 'aqua'];
+const FGRAD = ['champagne', 'gold', 'amber', 'rose', 'violet', 'aqua'];
 const fParts = [];                      // 渐变粒子池
 let fAcc = 0;                           // 发射余量
 
@@ -1040,7 +1040,7 @@ function updateFocusParts(dt){
           vy: ny * spd * 0.72 - rand(10, 70),
           life: 0,
           max: rand(0.8, 1.9),
-          size: rand(4, 12),
+          size: rand(4, 13),
           seed: Math.random(),
           swirl: rand(-1.6, 1.6)
         });
@@ -1068,9 +1068,9 @@ function drawFocusParts(){
   for (const p of fParts){
     const lf   = clamp(p.life / p.max, 0, 1);
     const fade = Math.pow(Math.sin(Math.PI * lf), 0.85);          // 渐亮再渐隐
-    const hue  = FGRAD[Math.min(last, Math.floor(lf * (last + 1)))]; // 生命期里换色 = 渐变
+    const hue  = FGRAD[Math.min(last, Math.floor((lf * 0.55 + p.seed * 0.45) * (last + 1)))]; // 生命期 + 个体差异一起决定色相 = 渐变
     const d    = p.size * (2.6 + 1.9 * lf);
-    ctx.globalAlpha = 0.27 * fade;
+    ctx.globalAlpha = 0.33 * fade;
     ctx.drawImage(SP[hue], p.x - d * 0.75, p.y - d * 0.75, d * 1.5, d * 1.5);
     ctx.globalAlpha = 0.50 * fade;
     ctx.drawImage(SP[hue], p.x - d / 2, p.y - d / 2, d, d);
