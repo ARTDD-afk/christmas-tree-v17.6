@@ -666,45 +666,115 @@ function drawLake(T){
   ctx.globalCompositeOperation = 'source-over';
 }
 
-/* ---------- 起飞光带 ---------- */
+/* ---------- 起飞光带：双螺旋 ---------- */
 function drawRibbon(T){
-  if (T < TL.liftStart - 60 || T > TL.approach + 900) return;
-  const pts = [];
-  const back = 900, step = 8;
-  for (let k = back; k >= 0; k -= step){
+  if (T < TL.liftStart - 60 || T > TL.growEnd + 420) return;
+  /* 先按时间回溯取轨迹点，再按「路径长度」裁切：飞得快尾巴就短、飞得慢也不会拖成一大圈 */
+  const raw = [];
+  for (let k = 2600; k >= 0; k -= 6){
     const tt = T - k;
     if (tt < TL.liftStart - 60) continue;
-    pts.push({ p: starPos(tt), age: k / back });
+    raw.push({ p: starPos(tt) });
   }
-  if (pts.length < 2) return;
+  const MAXLEN = 700;
+  const pts = [];
+  let acc = 0;
+  for (let i = raw.length - 1; i >= 0; i--){
+    if (i < raw.length - 1) acc += Math.hypot(raw[i].p.x - raw[i+1].p.x, raw[i].p.y - raw[i+1].p.y);
+    if (acc > MAXLEN) break;
+    pts.unshift({ p: raw[i].p, age: acc / MAXLEN });
+  }
+  if (pts.length < 4) return;
 
-  const fadeAll = T > TL.approach ? clamp(1 - (T - TL.approach) / 900, 0, 1) : 1;
+  const fadeAll = T > TL.growEnd ? clamp(1 - (T - TL.growEnd) / 420, 0, 1) : 1;
+
+  /* 沿飞行轨迹取法向，两条股各偏 ±A·cos(相位)，相位随轨迹推进 → 交织成双螺旋 */
+  const TURNS = 2.6;
+  /* 轨迹越接近直线越展开螺旋；星绕圈阶段（轨迹打结）自动收到 0，避免缠成一团 */
+  let pathLen = 0;
+  for (let i = 1; i < pts.length; i++){
+    pathLen += Math.hypot(pts[i].p.x - pts[i-1].p.x, pts[i].p.y - pts[i-1].p.y);
+  }
+  const chord = Math.hypot(pts[pts.length-1].p.x - pts[0].p.x, pts[pts.length-1].p.y - pts[0].p.y);
+  const straight = pathLen > 1 ? clamp((chord / pathLen - 0.18) / 0.42, 0, 1) : 0;
+  const twist = Math.pow(straight, 0.55);
+
+  /* 先平滑一遍中心线，把轨迹上的小抖动滤掉，螺旋才缠得干净 */
+  const sm = [];
+  for (let i = 0; i < pts.length; i++){
+    let sx = 0, sy = 0, n = 0;
+    for (let j = Math.max(0, i - 5); j <= Math.min(pts.length - 1, i + 5); j++){
+      sx += pts[j].p.x; sy += pts[j].p.y; n++;
+    }
+    sm.push({ x: sx / n, y: sy / n, age: pts[i].age });
+  }
+
+  const A = [], B = [];
+  for (let i = 0; i < sm.length; i++){
+    const pa = sm[Math.max(0, i - 1)];
+    const pb = sm[Math.min(sm.length - 1, i + 1)];
+    let tx = pb.x - pa.x, ty = pb.y - pa.y;
+    const len = Math.hypot(tx, ty) || 1;
+    tx /= len; ty /= len;
+    const nx = -ty, ny = tx;
+    const age = sm[i].age;
+    const amp = (1.2 + 40 * Math.pow(age, 0.85)) * twist;
+    const ph  = age * TURNS * TAU + T * 0.0022;
+    const c = Math.cos(ph);
+    A.push({ x: sm[i].x + nx * amp * c, y: sm[i].y + ny * amp * c, age: age });
+    B.push({ x: sm[i].x - nx * amp * c, y: sm[i].y - ny * amp * c, age: age });
+  }
+
   ctx.globalCompositeOperation = 'lighter';
 
-  for (let i = 1; i < pts.length; i++){
-    const a = pts[i], b = pts[i-1];
-    const k = Math.pow(1 - a.age, 1.5);
-    ctx.strokeStyle = 'rgba(255,216,148,'+(0.24 * k * fadeAll)+')';
-    ctx.lineWidth = 1 + 13 * k + 5;
-    ctx.beginPath(); ctx.moveTo(b.p.x, b.p.y); ctx.lineTo(a.p.x, a.p.y); ctx.stroke();
+  /* ① 两条股的外层辉光 */
+  for (const st of [A, B]){
+    const col = (st === A) ? '255,198,110' : '176,212,255';
+    for (let i = 1; i < st.length; i++){
+      const a = st[i], b = st[i-1];
+      const k = Math.pow(1 - a.age, 1.2);
+      ctx.strokeStyle = 'rgba('+col+','+(0.24 * k * fadeAll)+')';
+      ctx.lineWidth = 1 + 11 * k + 4;
+      ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(a.x, a.y); ctx.stroke();
+    }
   }
-  for (let i = 1; i < pts.length; i++){
-    const a = pts[i], b = pts[i-1];
-    const k = Math.pow(1 - a.age, 2.0);
-    ctx.strokeStyle = 'rgba(255,252,238,'+(0.88 * k * fadeAll)+')';
-    ctx.lineWidth = 0.5 + 4.6 * k;
-    ctx.beginPath(); ctx.moveTo(b.p.x, b.p.y); ctx.lineTo(a.p.x, a.p.y); ctx.stroke();
+
+  /* ② 两条股的内芯亮线 */
+  for (const st of [A, B]){
+    for (let i = 1; i < st.length; i++){
+      const a = st[i], b = st[i-1];
+      const k = Math.pow(1 - a.age, 2.0);
+      ctx.strokeStyle = 'rgba(255,252,238,'+(0.86 * k * fadeAll)+')';
+      ctx.lineWidth = 0.5 + 4.2 * k;
+      ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(a.x, a.y); ctx.stroke();
+    }
   }
-  for (let i = 0; i < pts.length; i += 3){
-    const a = pts[i], k = Math.pow(1 - a.age, 1.8);
-    const sp = 1.6 + 6 * k;
-    ctx.globalAlpha = (0.14 + 0.72*k) * fadeAll;
-    ctx.drawImage(SP.silver, a.p.x - sp, a.p.y - sp, sp*2, sp*2);
+
+  /* ③ 螺旋之间的横向「梯档」：每隔几段连一条，双螺旋的骨架感就出来了 */
+  for (let i = 1; i < A.length - 1; i += 3){
+    const k = Math.pow(1 - A[i].age, 1.7);
+    if (k < 0.02) continue;
+    ctx.strokeStyle = 'rgba(255,240,206,'+(0.16 * k * fadeAll)+')';
+    ctx.lineWidth = 0.5 + 1.4 * k;
+    ctx.beginPath(); ctx.moveTo(A[i].x, A[i].y); ctx.lineTo(B[i].x, B[i].y); ctx.stroke();
+  }
+
+  /* ④ 星砂：两条股上交替撒点 */
+  for (let i = 0; i < pts.length; i += 2){
+    const k = Math.pow(1 - pts[i].age, 1.8);
+    const sp = 1.4 + 5.4 * k;
+    for (const st of [A, B]){
+      ctx.globalAlpha = (0.12 + 0.66 * k) * fadeAll;
+      ctx.drawImage(SP.silver, st[i].x - sp, st[i].y - sp, sp * 2, sp * 2);
+    }
     const ang = i * 2.399;
-    const off = 16 + 52 * a.age;
-    ctx.globalAlpha = 0.20 * k * fadeAll;
-    ctx.drawImage(SP.ice, a.p.x + Math.cos(ang)*off - 3, a.p.y + Math.sin(ang)*off*0.7 - 3, 6, 6);
+    const off = 14 + 46 * pts[i].age;
+    ctx.globalAlpha = 0.18 * k * fadeAll;
+    ctx.drawImage(SP.ice,
+      pts[i].p.x + Math.cos(ang) * off - 3,
+      pts[i].p.y + Math.sin(ang) * off * 0.7 - 3, 6, 6);
   }
+
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
 }
@@ -1412,18 +1482,18 @@ function frame(now){
 
   photoHits.length = 0;
   if (focus){
-    focus.t = clamp(focus.t + (focus.open ? 1.75 : -2.6) * dt, 0, 1);
+    focus.t = clamp(focus.t + (focus.open ? 0.80 : 1.05) * dt, 0, 1);
     if (!focus.open && focus.t <= 0) focus = null;
   }
 
   /* 粒子扩散：打开照片时炸开，关闭时收拢 */
   const bTarget = (focus && focus.open) ? 1 : 0;
-  const bSpeed = bTarget > burst ? 3.0 : 1.8;
+  const bSpeed = bTarget > burst ? 1.70 : 1.10;
   burst = clamp(burst + Math.sign(bTarget - burst) * bSpeed * dt, 0, 1);
   if (Math.abs(bTarget - burst) < 0.004) burst = bTarget;
 
   /* 扩散时整棵树跟着转起来 */
-  if (focus && focus.open) yaw -= 6.5 * burst * dt;
+  if (focus && focus.open) yaw -= 3.0 * burst * dt;
 
   if (DBG_FREEZE !== null && focus){        // 调试：?photo=1&freeze=0.45 定格过渡帧
     focus.t = DBG_FREEZE;
