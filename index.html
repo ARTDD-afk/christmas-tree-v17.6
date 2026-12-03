@@ -356,6 +356,116 @@ bgCanvas.width = W; bgCanvas.height = HORIZON + 4;
   g.fillStyle = fade; g.fillRect(0, HORIZON - 130, W, 134);
 })();
 
+/* ---------- 湖面银河倒影：把烘焙好的银河镜像下来 ---------- */
+const refCanvas = document.createElement('canvas');
+refCanvas.width = W; refCanvas.height = H - HORIZON;
+
+(function buildReflection(){
+  const rg = refCanvas.getContext('2d');
+  const hh = H - HORIZON;
+  const SPAN = HORIZON;             /* 把整片星空按透视压进水面 */
+  const k = hh / SPAN;              /* ≈ 0.41 */
+
+  /* 镜像（并纵向压扁）+ 柔化，像水面把星空翻下来 */
+  rg.filter = 'blur(2.2px)';
+  rg.setTransform(1, 0, 0, -k, 0, k * HORIZON);
+  rg.drawImage(bgCanvas, 0, 0);
+  rg.setTransform(1, 0, 0, 1, 0, 0);
+  rg.filter = 'none';
+
+  /* 纵向拖影：同一条倒影错位叠几层，水面才有“拉长”的感觉 */
+  const tmp = document.createElement('canvas');
+  tmp.width = W; tmp.height = hh;
+  tmp.getContext('2d').drawImage(refCanvas, 0, 0);
+  for (let j = 1; j <= 8; j++){
+    rg.globalAlpha = 0.30 - j * 0.026;
+    rg.drawImage(tmp, 0, j * 2.6);
+  }
+  rg.globalAlpha = 1;
+
+  /* 显式补一条“倒映星系带”：沿银河的镜像线铺横向拉长的冷色柔光 */
+  rg.globalCompositeOperation = 'lighter';
+  const bandY = (wx)=>2 * HORIZON - GAL.cy - Math.tan(GAL.angle) * (wx - GAL.cx) - HORIZON;
+  for (let i = 0; i < 300; i++){
+    const wx = rand(-260, 1240);
+    const ly = bandY(wx) + ((Math.random() + Math.random() + Math.random() - 1.5) / 1.5) * 46;
+    if (ly < -10 || ly > hh + 6) continue;
+    const wide = Math.random() < 0.42;
+    const rx = wide ? rand(170, 320) : rand(80, 170);
+    const ry2 = wide ? rand(16, 34) : rand(7, 16);
+    const col = Math.random() < 0.12 ? '206,178,238' : (wide ? '120,156,255' : '170,196,255');
+    const aa = wide ? rand(0.035, 0.075) : rand(0.070, 0.150);
+    rg.save();
+    rg.translate(wx, ly);
+    rg.scale(1, ry2 / rx);
+    const bg2 = rg.createRadialGradient(0, 0, 0, 0, 0, rx);
+    bg2.addColorStop(0,    'rgba(' + col + ',' + aa + ')');
+    bg2.addColorStop(0.45, 'rgba(' + col + ',' + (aa * 0.42) + ')');
+    bg2.addColorStop(1,    'rgba(' + col + ',0)');
+    rg.fillStyle = bg2;
+    rg.beginPath(); rg.arc(0, 0, rx, 0, TAU); rg.fill();
+    rg.restore();
+  }
+  /* 带内的星砂：横向拉成小段，像被水波摊开的星点 */
+  for (let i = 0; i < 760; i++){
+    const wx = rand(-260, 1240);
+    const ly = bandY(wx) + ((Math.random() + Math.random() - 1) * 42);
+    if (ly < 0 || ly > hh) continue;
+    const d = rand(1.0, 2.6), ddx = rand(2.0, 6.0);
+    rg.globalAlpha = rand(0.22, 0.70);
+    rg.drawImage(SP.snow, wx - ddx / 2, ly - d / 2, ddx, d);
+  }
+  /* 倒影里的星团：几处密集小星群，让带子认得出是银河 */
+  for (let kk = 0; kk < 14; kk++){
+    const wxc = rand(-200, 1150);
+    const lyc = bandY(wxc) + ((Math.random() + Math.random() - 1) * 26);
+    if (lyc < 6 || lyc > hh - 6) continue;
+    for (let i = 0; i < 46; i++){
+      const ang = Math.random() * TAU;
+      const rr = Math.pow(Math.random(), 0.55) * rand(6, 26);
+      const x = wxc + Math.cos(ang) * rr * 1.7;
+      const y = lyc + Math.sin(ang) * rr * 0.5;
+      if (y < 0 || y > hh || x < 0 || x > W) continue;
+      rg.globalAlpha = rand(0.18, 0.60);
+      const d = rand(0.8, 2.0);
+      rg.drawImage(SP.snow, x - d / 2, y - d / 2, d, d);
+    }
+  }
+  rg.globalAlpha = 1;
+
+  /* 整片水面的细碎星光，让下半部分也是“星空水” */
+  for (let i = 0; i < 780; i++){
+    const ly = Math.pow(Math.random(), 0.70) * hh;
+    const d = rand(1.0, 2.7);
+    rg.globalAlpha = rand(0.06, 0.30) * (1 - (ly / hh) * 0.55);
+    rg.drawImage(SP.snow, rand(0, W) - d / 2, ly - d / 2, d, d);
+  }
+  rg.globalAlpha = 1;
+
+  /* 横向水纹：短而碎的亮条，越靠岸越粗越疏 */
+  rg.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 150; i++){
+    const y = Math.pow(Math.random(), 0.78) * hh;
+    const h = 1 + Math.random() * (1.2 + y / 44);
+    const x = rand(-140, W);
+    const w = rand(40, 330);
+    rg.globalAlpha = (0.04 + Math.random() * 0.20) * (1 - y / hh) + 0.02;
+    rg.fillStyle = '#000';
+    rg.fillRect(x, y, w, h);
+  }
+  rg.globalAlpha = 1;
+
+  /* 纵向衰减：远处（贴地平线）最亮，近处渐隐 */
+  rg.globalCompositeOperation = 'destination-in';
+  const vg = rg.createLinearGradient(0, 0, 0, hh);
+  vg.addColorStop(0,    'rgba(0,0,0,1)');
+  vg.addColorStop(0.30, 'rgba(0,0,0,0.96)');
+  vg.addColorStop(0.60, 'rgba(0,0,0,0.82)');
+  vg.addColorStop(0.85, 'rgba(0,0,0,0.56)');
+  vg.addColorStop(1,    'rgba(0,0,0,0.30)');
+  rg.fillStyle = vg; rg.fillRect(0, 0, W, hh);
+})();
+
 /* ---------- 夜空 + 银河 ---------- */
 function drawSky(T){
   ctx.drawImage(bgCanvas, 0, 0);
@@ -406,26 +516,30 @@ function drawSky(T){
 /* ---------- 湖面 ---------- */
 function drawLake(T){
   const g = ctx.createLinearGradient(0, HORIZON, 0, H);
-  g.addColorStop(0,   '#08203a');
-  g.addColorStop(0.35,'#051529');
-  g.addColorStop(1,   '#02060d');
+  g.addColorStop(0,   '#071c33');
+  g.addColorStop(0.35,'#041123');
+  g.addColorStop(1,   '#01040b');
   ctx.fillStyle = g; ctx.fillRect(0, HORIZON, W, H - HORIZON);
 
-  /* 银河在水面的淡倒影 */
-  ctx.globalCompositeOperation = 'lighter';
+  /* 银河倒影：镜像烘焙图 + 极缓的横向摇摆，做出水面晃动 */
   ctx.save();
-  ctx.translate(CX * 0.98, HORIZON + 30);
-  ctx.rotate(0.05);
-  ctx.scale(1, 0.22);
-  for (let i = 0; i < 20; i++){
-    const bx = (i - 9.5) * 196;
-    const grd2 = ctx.createRadialGradient(bx, 0, 0, bx, 0, 268);
-    grd2.addColorStop(0, 'rgba(122,152,238,0.050)');
-    grd2.addColorStop(1, 'rgba(122,152,238,0)');
-    ctx.fillStyle = grd2;
-    ctx.beginPath(); ctx.arc(bx, 0, 268, 0, TAU); ctx.fill();
-  }
+  const sway = Math.sin(T * 0.00042) * 2.2 + Math.sin(T * 0.00121) * 1.0;
+  ctx.globalAlpha = 0.92;
+  ctx.drawImage(refCanvas, sway, HORIZON);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.40;
+  ctx.drawImage(refCanvas, -sway * 1.9, HORIZON + 3);
+  ctx.globalAlpha = 0.18;
+  ctx.drawImage(refCanvas, sway * 2.6, HORIZON + 5);
   ctx.restore();
+
+  /* 水面上再压一层薄薄的夜色，避免倒影太“照片感” */
+  const veil = ctx.createLinearGradient(0, HORIZON, 0, H);
+  veil.addColorStop(0,   'rgba(6,16,34,0.02)');
+  veil.addColorStop(0.45,'rgba(5,13,28,0.10)');
+  veil.addColorStop(1,   'rgba(2,6,13,0.34)');
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = veil; ctx.fillRect(0, HORIZON, W, H - HORIZON);
 
   ctx.globalCompositeOperation = 'lighter';
   const hg = ctx.createLinearGradient(0, HORIZON - 26, 0, HORIZON + 34);
