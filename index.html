@@ -1084,6 +1084,29 @@ function drawFocus(){
   const y  = focus.y0 + (H * 0.46 - focus.y0) * e;
   const rot = Math.max(0, 1 - e) * 0.30 * (focus.spin || 1);
 
+  /* 手势：捏合缩放 · 拖动平移 · 双指旋转。飞行过程中不响应，落定后再接管 */
+  const G  = focus.g || (focus.g = { z:1, zt:1, x:0, xt:0, y:0, yt:0, rot:0, rt:0 });
+  const gw = clamp((pt - 0.55) / 0.32, 0, 1);
+  const gz = 1 + (G.z - 1) * gw;
+  const cw = w * gz;
+  const ch = h * gz;
+  const lim  = Math.max(0, gz - 1);
+  const limX = cw * 0.46 * lim + (gz > 1.02 ? 26 : 0);
+  const limY = ch * 0.46 * lim + (gz > 1.02 ? 26 : 0);
+  let cxx = x + clamp(G.x * gw, -limX, limX);
+  let cyy = y + clamp(G.y * gw, -limY, limY);
+  let crot = rot + G.rot * gw;
+  /* 换图：新照片从滑动方向带一点位移和虚化滑入 */
+  let swapA = 1, swapB = 0;
+  if (focus.sv > 0.001){
+    const sp = easeOutCubic(1 - focus.sv);
+    cxx += (focus.svd || 1) * 150 * (1 - sp);
+    crot += (focus.svd || 1) * 0.05 * (1 - sp);
+    swapA = sp;
+    swapB = (1 - sp) * 18;
+  }
+  focus.rect = { x: cxx, y: cyy, w: cw, h: ch };   // 供点击命中判定
+
   /* 渐变的「显影」峰值：起点和终点都是清晰实片，飞到中段最虚 */
   const flyF  = Math.sin(Math.PI * pt);
   const blurA = flyF * (MOBILE ? 6 : 10);
@@ -1166,9 +1189,9 @@ function drawFocus(){
 
   /* ② 暖金光晕：从枝头位置漫开的渐变光团，起飞时最亮，落定后留一层柔和底光 */
   ctx.globalCompositeOperation = 'lighter';
-  const hx = focus.x0 + (x - focus.x0) * 0.7;
-  const hy = focus.y0 + (y - focus.y0) * 0.7;
-  const glowR = Math.max(focus.r0 * 3, Math.max(w, h) * 0.58) + 240 * flyF;
+  const hx = focus.x0 + (cxx - focus.x0) * 0.7;
+  const hy = focus.y0 + (cyy - focus.y0) * 0.7;
+  const glowR = Math.max(focus.r0 * 3, Math.max(cw, ch) * 0.58) + 240 * flyF;
   const glowA = 0.17 * e + 0.24 * flyF;
   const gl = ctx.createRadialGradient(hx, hy, 0, hx, hy, glowR);
   gl.addColorStop(0,    'rgba(255,216,142,' + glowA.toFixed(3) + ')');
@@ -1197,14 +1220,14 @@ function drawFocus(){
 
   /* ⑤ 主卡片：飞行途中带柔光晕影（照片自己的虚化铺散），落定瞬间一道斜向高光扫过 */
   if (!MOBILE && flyF > 0.02){
-    card(x, y, w * 1.045, h * 1.045, rot, 0.22 * flyF, 18, null, false);
-    card(x, y, w * 1.10,  h * 1.10,  rot, 0.11 * flyF, 34, null, false);
+    card(cxx, cyy, cw * 1.045, ch * 1.045, crot, 0.22 * flyF, 18, null, false);
+    card(cxx, cyy, cw * 1.10,  ch * 1.10,  crot, 0.11 * flyF, 34, null, false);
   }
   const sheenT = clamp((pt - 0.62) / 0.38, 0, 1);
   const sheenP = pt > 0.62 ? Math.sin(Math.PI * sheenT) > 0.02 ? sheenT : null : null;
-  card(x, y, w, h, rot, cardA, blurA, sheenP, true);
+  card(cxx, cyy, cw, ch, crot, cardA * swapA, blurA + swapB, sheenP, true);
 
-  /* ⑥ 关闭提示 */
+  /* ⑥ 手势提示 */
   if (e > 0.88){
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = (e - 0.88) / 0.12;
@@ -1212,7 +1235,14 @@ function drawFocus(){
     ctx.font = '500 15px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('点击任意处关闭', CX, y - h/2 - 26);
+    const tip = MOBILE ? '捏合缩放 · 拖动平移 · 双击放大 · 下滑关闭'
+                       : '滚轮 / 双指缩放 · 拖动平移 · 双击放大 · 左右滑动换图 · 点空白处关闭';
+    ctx.fillText(tip, CX, Math.max(34, cyy - ch / 2 - 28));
+    if (G.zt > 1.02){
+      ctx.fillStyle = 'rgba(255,236,200,.5)';
+      ctx.font = '500 13px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.fillText('×' + G.zt.toFixed(1), CX, Math.min(H - 30, cyy + ch / 2 + 26));
+    }
     ctx.globalAlpha = 1;
   }
   ctx.restore();
@@ -1458,8 +1488,17 @@ if (qs.get('t')) seekTo = parseFloat(qs.get('t')) || 0;
 if (qs.get('r')) yaw = parseFloat(qs.get('r')) || 0;   // 调试 / 分享时固定视角
 if (qs.get('z')) zoom = clamp(parseFloat(qs.get('z')) || 1, 1, 1.6);
 const DBG_FREEZE = qs.get('freeze') !== null ? clamp(parseFloat(qs.get('freeze')) || 0, 0, 1) : null;
-if (qs.get('photo')) setTimeout(function(){        // 调试：?photo=1 直接展开第一张
-  if (photoHits.length) openPhoto(photoHits[0]);
+const DBG_GZ = qs.get('gz') !== null ? clamp(parseFloat(qs.get('gz')) || 1, 1, 3.6) : null;
+if (qs.get('photo')) setTimeout(function(){        // 调试：?photo=1 直接展开；?gz=2.4 预置手势缩放
+  const want = qs.get('pi');
+  let hit = photoHits[0];
+  if (want !== null) for (const h of photoHits) if (String(h.pi) === want) hit = h;
+  if (hit) openPhoto(hit);
+  if (focus && DBG_GZ !== null){
+    focus.g.z = DBG_GZ; focus.g.zt = DBG_GZ;
+    if (qs.get('gx')){ focus.g.x = focus.g.xt = parseFloat(qs.get('gx')) || 0; }
+    if (qs.get('gy')){ focus.g.y = focus.g.yt = parseFloat(qs.get('gy')) || 0; }
+  }
 }, 700);
 
 function frame(now){
@@ -1483,6 +1522,15 @@ function frame(now){
   if (focus){
     focus.t = clamp(focus.t + (focus.open ? 0.80 : 1.05) * dt, 0, 1);
     if (!focus.open && focus.t <= 0) focus = null;
+  }
+  /* 手势值缓动：捏合/拖动跟手但不抖，松手后平滑回弹 */
+  if (focus && focus.g){
+    const gk = clamp(dt * 15, 0, 1), G = focus.g;
+    G.z   += (G.zt - G.z) * gk;
+    G.x   += (G.xt - G.x) * gk;
+    G.y   += (G.yt - G.y) * gk;
+    G.rot += (G.rt - G.rot) * gk;
+    if (focus.sv > 0) focus.sv = Math.max(0, focus.sv - dt * 3.6);
   }
 
   /* 粒子扩散：打开照片时炸开，关闭时收拢 */
@@ -1556,18 +1604,71 @@ function pickPhoto(p, pad){
 function openPhoto(h){
   if (!h) return;
   focus = { pi: h.pi, o: h.o, x0: h.x, y0: h.y, r0: Math.max(h.r, 8), t: 0, open: true,
-            spin: h.x < CX ? 1 : -1 };
+            spin: h.x < CX ? 1 : -1,
+            /* 手势状态：z 当前 / zt 目标缩放，x,y 当前 / xt,yt 目标平移，rot 旋转 */
+            g: { z: 1, zt: 1, x: 0, xt: 0, y: 0, yt: 0, rot: 0, rt: 0 },
+            rect: null, sv: 0, svd: 1 };
   hoverOrn = null;
   cv.style.cursor = 'zoom-out';
 }
 function closePhoto(){
-  if (focus) { focus.open = false; cv.style.cursor = 'grab'; }
+  if (focus) { focus.open = false; focus.g.zt = 1; cv.style.cursor = 'grab'; }
 }
+/* 缩放到指定倍数；回到 1 倍时顺手清掉平移和旋转 */
+function photoZoomTo(z){
+  if (!focus) return;
+  focus.g.zt = clamp(z, 1, 3.6);
+  if (focus.g.zt <= 1.01){ focus.g.xt = 0; focus.g.yt = 0; focus.g.rt = 0; }
+}
+/* 左右滑动换下一张 / 上一张，带滑动方向的新卡入场 */
+function switchPhoto(dir){
+  if (!focus) return;
+  const pics = orn.filter(function(o){ return o.kind === 'photo'; });
+  if (!pics.length) return;
+  let idx = -1;
+  for (let i = 0; i < pics.length; i++) if (pics[i].pi === focus.pi) idx = i;
+  if (idx < 0) idx = 0;
+  const nxt = pics[(idx + dir + pics.length) % pics.length];
+  const pr = proj(nxt.ang, nxt.r, nxt.t);
+  focus.pi = nxt.pi;
+  focus.o  = nxt;
+  focus.x0 = pr.x;
+  focus.y0 = pr.y + nxt.jy;
+  focus.r0 = Math.max(nxt.size * 0.96, 8);
+  focus.spin = pr.x < CX ? 1 : -1;
+  const g = focus.g;
+  g.z = 1; g.zt = 1; g.x = 0; g.xt = 0; g.y = 0; g.yt = 0; g.rot = 0; g.rt = 0;
+  focus.sv = 1; focus.svd = dir;
+}
+/* 点是否落在放大后的照片上 */
+function inPhotoCard(p){
+  const r = focus && focus.rect;
+  if (!r || !p) return false;
+  return Math.abs(p.x - r.x) < r.w * 0.5 + 10 && Math.abs(p.y - r.y) < r.h * 0.5 + 10;
+}
+
+let fdrag = null, fpinch = null, lastTapAt = 0;   // 照片手势：单指拖动 / 双指捏合 / 双击判定
 
 cv.addEventListener('pointerdown', function(e){
   ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
   if (ptrs.size === 1){ dragAcc = 0; downAt = performance.now(); yawVel = 0; }
-  if (ptrs.size === 2){
+  if (focus && focus.open && focus.g){
+    /* 照片已展开：手势交给自己处理，不再旋转整棵树 */
+    if (ptrs.size === 1){
+      fdrag = { x: e.clientX, y: e.clientY, gx: focus.g.xt, gy: focus.g.yt };
+    }
+    if (ptrs.size === 2){
+      const it = Array.from(ptrs.values());
+      fpinch = {
+        d: Math.hypot(it[0].x - it[1].x, it[0].y - it[1].y) || 1,
+        a: Math.atan2(it[1].y - it[0].y, it[1].x - it[0].x),
+        z: focus.g.zt, rot: focus.g.rt,
+        cx: (it[0].x + it[1].x) / 2, cy: (it[0].y + it[1].y) / 2,
+        gx: focus.g.xt, gy: focus.g.yt
+      };
+      fdrag = null;
+    }
+  } else if (ptrs.size === 2){
     const it = Array.from(ptrs.values());
     pinchBase = Math.hypot(it[0].x - it[1].x, it[0].y - it[1].y) || 1;
     pinchStartZoom = zoom;
@@ -1590,7 +1691,46 @@ cv.addEventListener('pointermove', function(e){
   const dx = e.clientX - p.x;
   p.x = e.clientX; p.y = e.clientY;
 
-  if (focus) { dragAcc += 20; e.preventDefault(); return; }   // 放大时不旋转
+  if (focus && focus.open && focus.g){                 // 放大时：手势全给照片
+    const sc = W / (cv.clientWidth || W);
+    if (ptrs.size >= 2 && fpinch){
+      const it = Array.from(ptrs.values());
+      const d = Math.hypot(it[0].x - it[1].x, it[0].y - it[1].y) || 1;
+      const a = Math.atan2(it[1].y - it[0].y, it[1].x - it[0].x);
+      const mx = (it[0].x + it[1].x) / 2, my = (it[0].y + it[1].y) / 2;
+      focus.g.zt = clamp(fpinch.z * d / fpinch.d, 1, 3.6);
+      let da = a - fpinch.a;
+      while (da >  Math.PI) da -= TAU;
+      while (da < -Math.PI) da += TAU;
+      focus.g.rt = clamp(fpinch.rot + da, -0.45, 0.45);
+      if (focus.g.zt > 1.02){
+        focus.g.xt = fpinch.gx + (mx - fpinch.cx) * sc;
+        focus.g.yt = fpinch.gy + (my - fpinch.cy) * sc;
+      }
+      dragAcc += 20;
+      e.preventDefault();
+      return;
+    }
+    if (fdrag){
+      const mvx = e.clientX - fdrag.x;
+      const mvy = e.clientY - fdrag.y;
+      dragAcc += Math.abs(mvx) + Math.abs(mvy);
+      if (focus.g.zt > 1.02){
+        /* 已放大：单指拖动平移 */
+        focus.g.xt = fdrag.gx + mvx * sc;
+        focus.g.yt = fdrag.gy + mvy * sc;
+      } else {
+        /* 原始大小：轻微跟手，松手判定横滑换图 / 下滑关闭 */
+        focus.g.xt = mvx * sc * 0.20;
+        focus.g.yt = mvy * sc * 0.20;
+      }
+      e.preventDefault();
+      return;
+    }
+    e.preventDefault();
+    return;
+  }
+  if (focus) { dragAcc += 20; e.preventDefault(); return; }   // 关闭动画中
 
   if (ptrs.size >= 2){
     const it = Array.from(ptrs.values());
@@ -1613,27 +1753,97 @@ function endPointer(e){
   if (cv.releasePointerCapture){
     try { cv.releasePointerCapture(e.pointerId); } catch(_){}
   }
-  if (ptrs.size === 0){
-    autoResumeAt = performance.now() + 2200;
-    if (dragAcc < 10 && performance.now() - downAt < 420){
-      if (focus){ closePhoto(); return; }
-      const hit = pickPhoto(toLogical(e), 1.5);
-      if (hit){ openPhoto(hit); return; }
-      replay();
+  if (ptrs.size !== 0) return;
+  autoResumeAt = performance.now() + 2200;
+
+  /* 照片手势的收尾：捏合结束、横滑换图、下滑关闭、双击缩放、点空白关闭 */
+  if (focus && focus.open && focus.g){
+    const held = performance.now() - downAt;
+    if (fpinch){                                  // 双指操作结束
+      fpinch = null; fdrag = null;
+      if (focus.g.zt <= 1.02){ focus.g.xt = 0; focus.g.yt = 0; focus.g.rt = 0; }
+      dragAcc = 20;
+      return;
     }
+    if (fdrag){
+      const mvx = e.clientX - fdrag.x;
+      const mvy = e.clientY - fdrag.y;
+      fdrag = null;
+      if (focus.g.zt > 1.02){                     // 放大态：保留平移，超出范围自然回弹
+        if (dragAcc < 12 && held < 430){
+          const nw = performance.now();
+          if (nw - lastTapAt < 340){ lastTapAt = 0; photoZoomTo(1); }
+          else lastTapAt = nw;
+        }
+        dragAcc = 20;
+        return;
+      }
+      /* 原始大小：先判手势方向 */
+      if (Math.abs(mvy) > 110 && Math.abs(mvy) > Math.abs(mvx) * 1.15){
+        focus.g.xt = 0; focus.g.yt = 0;
+        closePhoto();
+        return;
+      }
+      if (Math.abs(mvx) > 85 && Math.abs(mvx) > Math.abs(mvy) * 1.15){
+        switchPhoto(mvx < 0 ? 1 : -1);
+        return;
+      }
+      if (dragAcc < 12 && held < 430){
+        const nw = performance.now();
+        const lp = toLogical(e);
+        if (!inPhotoCard(lp)){                     // 点照片外 → 关闭
+          lastTapAt = 0;
+          closePhoto();
+          return;
+        }
+        if (nw - lastTapAt < 340){                 // 双击照片 → 放大 2.6 倍
+          lastTapAt = 0;
+          photoZoomTo(2.6);
+        } else {
+          lastTapAt = nw;
+        }
+        return;
+      }
+      focus.g.xt = 0; focus.g.yt = 0;              // 没达到阈值：回弹
+      return;
+    }
+  }
+
+  if (dragAcc < 10 && performance.now() - downAt < 420){
+    if (focus){ closePhoto(); return; }
+    const hit = pickPhoto(toLogical(e), 1.5);
+    if (hit){ openPhoto(hit); return; }
+    replay();
   }
 }
 cv.addEventListener('pointerup', endPointer);
-cv.addEventListener('pointercancel', function(e){ ptrs.delete(e.pointerId); });
+cv.addEventListener('pointercancel', function(e){
+  ptrs.delete(e.pointerId);
+  if (ptrs.size === 0){ fpinch = null; fdrag = null; }
+});
 
 cv.addEventListener('wheel', function(e){
   e.preventDefault();
+  /* 照片展开时滚轮缩放照片本身，否则缩放视角 */
+  if (focus && focus.open && focus.t > 0.55){
+    const dt2 = e.deltaMode === 1 ? e.deltaY * 18 : e.deltaY;
+    photoZoomTo(focus.g.zt * (1 - dt2 * 0.0016));
+    return;
+  }
   zoom = clamp(zoom * (1 - e.deltaY * 0.0009), 1, 1.6);
 }, {passive: false});
 
 window.addEventListener('keydown', function(e){
   if (e.key === 'Escape'){ closePhoto(); return; }
   if (e.key === ' '){ if (!focus) replay(); return; }
+  if (focus && focus.open && focus.g){
+    if (e.key === 'ArrowUp')      photoZoomTo(focus.g.zt * 1.12);
+    else if (e.key === 'ArrowDown') photoZoomTo(focus.g.zt / 1.12);
+    else if (e.key === 'ArrowLeft')  switchPhoto(-1);
+    else if (e.key === 'ArrowRight') switchPhoto(1);
+    else if (e.key === '0')          photoZoomTo(1);
+    return;
+  }
   if (focus) return;
   if (e.key === 'ArrowLeft'){ yaw += 0.12; yawVel = 0; }
   else if (e.key === 'ArrowRight'){ yaw -= 0.12; yawVel = 0; }
@@ -1644,8 +1854,8 @@ window.addEventListener('keydown', function(e){
 const hintEl = document.getElementById('hint');
 function setHint(){
   const portrait = window.innerHeight > window.innerWidth * 1.05;
-  hintEl.textContent = portrait ? '建议横屏观看 · 拖动旋转 · 点照片放大'
-                                : '缓慢自转中 · 拖动旋转 · 双指缩放 · 点树上照片放大 · 空白处重播';
+  hintEl.textContent = portrait ? '建议横屏观看 · 拖动旋转 · 点照片放大（可捏合缩放）'
+                                : '缓慢自转中 · 拖动旋转 · 双指缩放 · 点树上照片放大（可捏合/拖动/双击）';
   if (portrait) hintEl.classList.add('on');
 }
 setHint();
@@ -1656,6 +1866,15 @@ resize();
 requestAnimationFrame(frame);
 
 window.__seek = function(ms){ seekTo = ms; startAt = performance.now(); };
+window.__state = function(){          // 调试用：读当前照片手势状态
+  return {
+    open: !!(focus && focus.open), t: focus ? +focus.t.toFixed(2) : -1,
+    z: focus && focus.g ? +focus.g.zt.toFixed(2) : 0,
+    x: focus && focus.g ? Math.round(focus.g.xt) : 0,
+    y: focus && focus.g ? Math.round(focus.g.yt) : 0,
+    pi: focus ? focus.pi : -1
+  };
+};
 })();
 </script>
 </body>
