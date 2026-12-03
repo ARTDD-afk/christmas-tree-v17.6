@@ -282,12 +282,15 @@ const parts = [];
 const orn = [];
 (function(){
   const types = ['photo','bell','photo','photo','flake','photo','photo','ball'];
-  for (let i = 0; i < TL.ornCount; i++){
-    const t = 0.07 + (i / (TL.ornCount - 1)) * 0.80 + rand(-0.02,0.02);
-    const side = (i % 2 === 0) ? -1 : 1;
-    const spread = (i % 5 === 4) ? rand(0, 0.45) : rand(0.62, 1.18);
-    const a = side * spread;
-    const r = treeRadius(t) * 0.92;
+  const N  = TL.ornCount;                        // 24 个挂饰
+  const GA = Math.PI * (3 - Math.sqrt(5));       // 黄金角 ≈ 2.39996，环向最均匀的打散方式
+  for (let i = 0; i < N; i++){
+    /* 高度等距（顶部留出尖顶、底部不贴地），环向按黄金角递进，
+       这样任意相邻几个挂饰在高度和方位上都互相错开，不会扎堆 */
+    const t = 0.06 + ((i + 0.5) / N) * 0.82;
+    const a = i * GA + 0.35;
+    /* 半径在锥面上做一点点深浅错落，避免所有挂饰都贴在同一个锥面上 */
+    const r = treeRadius(t) * (0.86 + 0.10 * ((i * 0.618) % 1));
     const kind = types[i % types.length];
     orn.push({
       kind: kind,
