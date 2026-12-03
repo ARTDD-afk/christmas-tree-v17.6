@@ -126,6 +126,15 @@ let focus = null;                       // 放大中的照片 {pi,x0,y0,r0,t,ope
 let hoverOrn = null;                    // 鼠标悬停的挂饰
 let burst = 0;                          // 点照片时的粒子扩散量 0→1
 
+/* 照片起飞时的渐变粒子：一粒粒子随生命期从暖金渐变成玫瑰 / 紫 / 冰蓝 */
+const FOW_MAXW = 0.34;                  // 放大后卡片最大宽度（屏宽比例；原来是 0.66，现在缩一半）
+SP.rose   = glowSprite('255,148,170');
+SP.violet = glowSprite('180,156,255');
+SP.aqua   = glowSprite('150,236,255');
+const FGRAD = ['champagne', 'warm', 'gold', 'amber', 'rose', 'violet', 'aqua'];
+const fParts = [];                      // 渐变粒子池
+let fAcc = 0;                           // 发射余量
+
 function roundRect(c, x, y, w, h, r){
   c.beginPath();
   c.moveTo(x + r, y);
@@ -272,34 +281,22 @@ const parts = [];
 /* ---------- 挂饰 ---------- */
 const orn = [];
 (function(){
-  const N = TL.ornCount;
-  const ORN_STEP = TAU / N;                    // 一圈均分：灯珠之间角度等距
-  /* 与 N 互质的步长：高度按这个步长跳着取，保证高度也均匀但不与角度同步成一条线 */
-  let stride = 7;
-  const gcd = (a,b) => b ? gcd(b, a % b) : a;
-  while (gcd(stride, N) !== 1) stride++;
-  /* 5 张照片等分插进灯珠序列，使其高度也彼此拉开 */
-  const photoSlot = [];
-  for (let k = 0; k < 5; k++) photoSlot.push(Math.round((k + 0.5) * N / 5) % N);
-  const restKinds = ['bell', 'flake', 'ball'];
-  let rk = 0;
-
-  for (let i = 0; i < N; i++){
-    const pi = photoSlot.indexOf(i);
-    const isPhoto = pi >= 0;
-    const kind = isPhoto ? 'photo' : restKinds[(rk++) % restKinds.length];
-    const hi = (i * stride) % N;              // 打散后的高度序号
-    const t   = clamp(0.10 + 0.76 * (hi + 0.5) / N + rand(-0.008, 0.008), 0.08, 0.90);
-    const ang = i * ORN_STEP + rand(-0.10, 0.10);
-    const r   = treeRadius(t) * (isPhoto ? rand(0.93, 0.99) : rand(0.84, 0.96));
+  const types = ['photo','bell','photo','photo','flake','photo','photo','ball'];
+  for (let i = 0; i < TL.ornCount; i++){
+    const t = 0.07 + (i / (TL.ornCount - 1)) * 0.80 + rand(-0.02,0.02);
+    const side = (i % 2 === 0) ? -1 : 1;
+    const spread = (i % 5 === 4) ? rand(0, 0.45) : rand(0.62, 1.18);
+    const a = side * spread;
+    const r = treeRadius(t) * 0.92;
+    const kind = types[i % types.length];
     orn.push({
       kind: kind,
-      ang: ang,
+      ang: a,
       r: r,
       t: t,
       jy: 4,
-      size: isPhoto ? rand(13.5, 17) : (kind === 'flake' ? rand(9, 13) : rand(9, 14)),
-      pi: isPhoto ? pi : 0,
+      size: kind === 'photo' ? rand(12.5, 16.5) : (kind === 'flake' ? rand(9, 13) : rand(9, 14)),
+      pi: i % 5,
       color: kind === 'bell' ? 'gold'
             : kind === 'flake' ? 'champagne'
             : ['gold','amber','champagne'][i % 3],
@@ -678,102 +675,45 @@ function drawLake(T){
   ctx.globalCompositeOperation = 'source-over';
 }
 
-/* ---------- 起飞光带：一条螺旋光带 ---------- */
+/* ---------- 起飞光带 ---------- */
 function drawRibbon(T){
-  if (T < TL.liftStart - 60 || T > TL.growEnd + 480) return;
-
-  const fadeAll = T > TL.growEnd ? clamp(1 - (T - TL.growEnd) / 480, 0, 1) : 1;
-  const ramp = clamp((T - TL.liftStart) / 320, 0, 1);          // 起飞后渐入
-  if (fadeAll <= 0 || ramp <= 0) return;
-
-  const STEP = 8;                    // 回溯采样步长（ms）
-  const BACKMAX = 2200;              // 最多回溯时长
-  const MAXLEN = MOBILE ? 520 : 800; // 轨迹最大长度（px）
-  const TURN = MOBILE ? 0.115 : 0.135; // 每像素弧长的相位增量 → 螺旋圈数
-
-  /* ① 回溯星的历史轨迹 */
-  const raw = [];
-  for (let b = 0; b <= BACKMAX; b += STEP){
-    const t = T - b;
-    if (t < TL.liftStart) break;
-    const s = starPos(t);
-    raw.push({ x: s.x, y: s.y });
+  if (T < TL.liftStart - 60 || T > TL.approach + 900) return;
+  const pts = [];
+  const back = 900, step = 8;
+  for (let k = back; k >= 0; k -= step){
+    const tt = T - k;
+    if (tt < TL.liftStart - 60) continue;
+    pts.push({ p: starPos(tt), age: k / back });
   }
-  if (raw.length < 5) return;
+  if (pts.length < 2) return;
 
-  /* ② 五点滑动平均，去掉解析式在衔接段的细微抖动 */
-  const sm = [];
-  for (let i = 0; i < raw.length; i++){
-    let sx = 0, sy = 0, n = 0;
-    for (let k = -2; k <= 2; k++){
-      const j = i + k;
-      if (j < 0 || j >= raw.length) continue;
-      sx += raw[j].x; sy += raw[j].y; n++;
-    }
-    sm.push({ x: sx/n, y: sy/n });
-  }
-
-  /* ③ 按弧长裁切，得到等距中心线 */
-  const cl = [{ x: sm[0].x, y: sm[0].y, s: 0 }];
-  let acc = 0;
-  for (let i = 1; i < sm.length; i++){
-    const d = Math.hypot(sm[i].x - sm[i-1].x, sm[i].y - sm[i-1].y);
-    if (d < 0.35) continue;
-    acc += d;
-    if (acc > MAXLEN) break;
-    cl.push({ x: sm[i].x, y: sm[i].y, s: acc });
-  }
-  if (cl.length < 4) return;
-
-  /* ④ 绕圈时路径远长于弦长 → 收平螺旋，避免打结成团 */
-  const chord = Math.hypot(cl[cl.length-1].x - cl[0].x, cl[cl.length-1].y - cl[0].y);
-  const ratio = chord / (cl[cl.length-1].s || 1);
-  const twist = 0.62 + 0.38 * Math.pow(clamp((ratio - 0.18) / 0.42, 0, 1), 0.55);
-
-  const p0 = starPos(T), p1 = starPos(T - 30);
-  const spd = clamp(Math.hypot(p0.x - p1.x, p0.y - p1.y) / 30 / 0.85, 0, 1);
-  const baseA = (0.56 + 0.44 * spd) * fadeAll * ramp;
-  const maxS = cl[cl.length-1].s || 1;
-
-  /* ⑤ 直接取平滑后的轨迹点 → 一条笔直的光带，不再左右摆动 */
-  const A = [];
-  for (let i = 0; i < cl.length; i++){
-    const c = cl[i];
-    A.push({ x: c.x, y: c.y, z: 0.9, u: c.s / maxS });
-  }
-
+  const fadeAll = T > TL.approach ? clamp(1 - (T - TL.approach) / 900, 0, 1) : 1;
   ctx.globalCompositeOperation = 'lighter';
-  ctx.lineCap = 'butt';
 
-  const strand = function(arr, wBase, col, alphaK, beadK){
-    for (let i = 1; i < arr.length; i++){
-      const a = arr[i-1], b = arr[i];
-      const u = (a.u + b.u) * 0.5;
-      const zz = 0.5 + 0.5 * ((a.z + b.z) * 0.5);          // 0=背面 1=正面
-      const zf = 0.55 + 0.45 * zz;
-      const bead = 1 - beadK + beadK * Math.pow(zz, 1.7);   // 亮节/暗节 → 弹簧感
-      const al = baseA * alphaK * Math.pow(1 - u, 0.78) * zf * bead;
-      if (al < 0.004) continue;
-      ctx.strokeStyle = 'rgba(' + col + ',' + al.toFixed(3) + ')';
-      ctx.lineWidth = wBase * (0.42 + 0.58 * zf) * (0.5 + 0.5 * (1 - u));
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-  };
-
-  /* ⑥ 三层：柔光晕 → 中层 → 亮芯 */
-  strand(A, 17.0, '255,186,98', 0.30, 0);
-  if (!MOBILE) strand(A, 8.0, '255,218,146', 0.66, 0);
-  strand(A, 3.4, '255,250,234', 0.98, 0);
-
-  /* ⑦ 尾部星砂，收尾不硬切 */
-  for (let k = 0; k < 5; k++){
-    const u = 0.80 + 0.05 * k;
-    const i = Math.min(A.length - 1, Math.floor(u * (A.length - 1)));
-    const s = (1.6 + 3.0 * u) * (0.7 + 0.3 * spd);
-    ctx.globalAlpha = baseA * 0.55 * (1 - u) * 2.4;
-    ctx.drawImage(SP.silver, A[i].x - s, A[i].y - s, s * 2, s * 2);
+  for (let i = 1; i < pts.length; i++){
+    const a = pts[i], b = pts[i-1];
+    const k = Math.pow(1 - a.age, 1.5);
+    ctx.strokeStyle = 'rgba(255,216,148,'+(0.24 * k * fadeAll)+')';
+    ctx.lineWidth = 1 + 13 * k + 5;
+    ctx.beginPath(); ctx.moveTo(b.p.x, b.p.y); ctx.lineTo(a.p.x, a.p.y); ctx.stroke();
   }
-
+  for (let i = 1; i < pts.length; i++){
+    const a = pts[i], b = pts[i-1];
+    const k = Math.pow(1 - a.age, 2.0);
+    ctx.strokeStyle = 'rgba(255,252,238,'+(0.88 * k * fadeAll)+')';
+    ctx.lineWidth = 0.5 + 4.6 * k;
+    ctx.beginPath(); ctx.moveTo(b.p.x, b.p.y); ctx.lineTo(a.p.x, a.p.y); ctx.stroke();
+  }
+  for (let i = 0; i < pts.length; i += 3){
+    const a = pts[i], k = Math.pow(1 - a.age, 1.8);
+    const sp = 1.6 + 6 * k;
+    ctx.globalAlpha = (0.14 + 0.72*k) * fadeAll;
+    ctx.drawImage(SP.silver, a.p.x - sp, a.p.y - sp, sp*2, sp*2);
+    const ang = i * 2.399;
+    const off = 16 + 52 * a.age;
+    ctx.globalAlpha = 0.20 * k * fadeAll;
+    ctx.drawImage(SP.ice, a.p.x + Math.cos(ang)*off - 3, a.p.y + Math.sin(ang)*off*0.7 - 3, 6, 6);
+  }
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
 }
@@ -1069,6 +1009,79 @@ function drawOrnaments(T, half){
   ctx.globalCompositeOperation = 'source-over';
 }
 
+/* ---------- 照片起飞时的渐变粒子 ---------- */
+function updateFocusParts(dt){
+  /* 只在照片飞行的这一段里持续撒出 */
+  if (focus && focus.open){
+    const pt = clamp((focus.t - 0.40) / 0.60, 0, 1);
+    if (pt > 0.015 && pt < 0.995){
+      const e  = easeOutCubic(pt);
+      const eo = easeOutBack(pt);
+      const px = focus.x0 + (CX - focus.x0) * e;
+      const py = focus.y0 + (H * 0.46 - focus.y0) * e;
+      /* 卡片当前的宽高：粒子沿四边往外飘，不然会被照片本身挡住 */
+      const fw  = Math.min(W * FOW_MAXW, 540);
+      const cw  = Math.max(focus.r0 * 2, focus.r0 * 2 + (fw - focus.r0 * 2) * eo);
+      const chh = cw * PHOTO_HW;
+      const per = (cw + chh) * 2;
+      fAcc += dt * (MOBILE ? 130 : 230);
+      while (fAcc >= 1){
+        fAcc -= 1;
+        let u = Math.random() * per, ox, oy, nx, ny;
+        if (u < cw){ ox = -cw / 2 + u; oy = -chh / 2; nx = 0; ny = -1; }
+        else if ((u -= cw) < chh){ ox = cw / 2; oy = -chh / 2 + u; nx = 1; ny = 0; }
+        else if ((u -= chh) < cw){ ox = cw / 2 - u; oy = chh / 2; nx = 0; ny = 1; }
+        else { u -= cw; ox = -cw / 2; oy = chh / 2 - u; nx = -1; ny = 0; }
+        const spd = rand(40, 200);
+        fParts.push({
+          x: px + ox,
+          y: py + oy,
+          vx: nx * spd + rand(-45, 45),
+          vy: ny * spd * 0.72 - rand(10, 70),
+          life: 0,
+          max: rand(0.8, 1.9),
+          size: rand(4, 12),
+          seed: Math.random(),
+          swirl: rand(-1.6, 1.6)
+        });
+      }
+    }
+  }
+  if (!focus && fParts.length){ fParts.length = 0; return; }
+  for (let i = fParts.length - 1; i >= 0; i--){
+    const p = fParts[i];
+    p.life += dt;
+    if (p.life >= p.max){ fParts.splice(i, 1); continue; }
+    p.x += (p.vx + Math.cos(p.life * 3.1 + p.seed * TAU) * p.swirl * 18) * dt;
+    p.y += p.vy * dt;
+    p.vy -= 24 * dt;                       // 微微上飘
+    p.vx *= 0.986; p.vy *= 0.986;
+  }
+  if (fParts.length > 320) fParts.splice(0, fParts.length - 320);
+}
+
+function drawFocusParts(){
+  if (!fParts.length) return;
+  const last = FGRAD.length - 1;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const p of fParts){
+    const lf   = clamp(p.life / p.max, 0, 1);
+    const fade = Math.pow(Math.sin(Math.PI * lf), 0.85);          // 渐亮再渐隐
+    const hue  = FGRAD[Math.min(last, Math.floor(lf * (last + 1)))]; // 生命期里换色 = 渐变
+    const d    = p.size * (2.6 + 1.9 * lf);
+    ctx.globalAlpha = 0.27 * fade;
+    ctx.drawImage(SP[hue], p.x - d * 0.75, p.y - d * 0.75, d * 1.5, d * 1.5);
+    ctx.globalAlpha = 0.50 * fade;
+    ctx.drawImage(SP[hue], p.x - d / 2, p.y - d / 2, d, d);
+    const d2 = d * 0.30;
+    ctx.globalAlpha = 0.62 * fade;
+    ctx.drawImage(SP.snow, p.x - d2 / 2, p.y - d2 / 2, d2, d2);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
 /* ---------- 照片放大 ---------- */
 function drawFocus(){
   if (!focus) return;
@@ -1077,35 +1090,12 @@ function drawFocus(){
   const e  = easeOutCubic(pt);
   const eo = easeOutBack(pt);                          // 放大带一点过冲
   const im = photoImgs[focus.pi];
-  const fw = Math.min(W * 0.66, 1060);
+  const fw = Math.min(W * FOW_MAXW, 540);
   const w  = Math.max(focus.r0 * 2, focus.r0 * 2 + (fw - focus.r0 * 2) * eo);
   const h  = w * PHOTO_HW;
   const x  = focus.x0 + (CX - focus.x0) * e;
   const y  = focus.y0 + (H * 0.46 - focus.y0) * e;
   const rot = Math.max(0, 1 - e) * 0.30 * (focus.spin || 1);
-
-  /* 手势：捏合缩放 · 拖动平移 · 双指旋转。飞行过程中不响应，落定后再接管 */
-  const G  = focus.g || (focus.g = { z:1, zt:1, x:0, xt:0, y:0, yt:0, rot:0, rt:0 });
-  const gw = clamp((pt - 0.55) / 0.32, 0, 1);
-  const gz = 1 + (G.z - 1) * gw;
-  const cw = w * gz;
-  const ch = h * gz;
-  const lim  = Math.max(0, gz - 1);
-  const limX = cw * 0.46 * lim + (gz > 1.02 ? 26 : 0);
-  const limY = ch * 0.46 * lim + (gz > 1.02 ? 26 : 0);
-  let cxx = x + clamp(G.x * gw, -limX, limX);
-  let cyy = y + clamp(G.y * gw, -limY, limY);
-  let crot = rot + G.rot * gw;
-  /* 换图：新照片从滑动方向带一点位移和虚化滑入 */
-  let swapA = 1, swapB = 0;
-  if (focus.sv > 0.001){
-    const sp = easeOutCubic(1 - focus.sv);
-    cxx += (focus.svd || 1) * 150 * (1 - sp);
-    crot += (focus.svd || 1) * 0.05 * (1 - sp);
-    swapA = sp;
-    swapB = (1 - sp) * 18;
-  }
-  focus.rect = { x: cxx, y: cyy, w: cw, h: ch };   // 供点击命中判定
 
   /* 渐变的「显影」峰值：起点和终点都是清晰实片，飞到中段最虚 */
   const flyF  = Math.sin(Math.PI * pt);
@@ -1189,9 +1179,9 @@ function drawFocus(){
 
   /* ② 暖金光晕：从枝头位置漫开的渐变光团，起飞时最亮，落定后留一层柔和底光 */
   ctx.globalCompositeOperation = 'lighter';
-  const hx = focus.x0 + (cxx - focus.x0) * 0.7;
-  const hy = focus.y0 + (cyy - focus.y0) * 0.7;
-  const glowR = Math.max(focus.r0 * 3, Math.max(cw, ch) * 0.58) + 240 * flyF;
+  const hx = focus.x0 + (x - focus.x0) * 0.7;
+  const hy = focus.y0 + (y - focus.y0) * 0.7;
+  const glowR = Math.max(focus.r0 * 3, Math.max(w, h) * 0.58) + 240 * flyF;
   const glowA = 0.17 * e + 0.24 * flyF;
   const gl = ctx.createRadialGradient(hx, hy, 0, hx, hy, glowR);
   gl.addColorStop(0,    'rgba(255,216,142,' + glowA.toFixed(3) + ')');
@@ -1218,45 +1208,27 @@ function drawFocus(){
     }
   }
 
+  drawFocusParts();                       // 渐变粒子（压在卡片下层，飞出来时围着照片散开）
+
   /* ⑤ 主卡片：飞行途中带柔光晕影（照片自己的虚化铺散），落定瞬间一道斜向高光扫过 */
   if (!MOBILE && flyF > 0.02){
-    card(cxx, cyy, cw * 1.045, ch * 1.045, crot, 0.22 * flyF, 18, null, false);
-    card(cxx, cyy, cw * 1.10,  ch * 1.10,  crot, 0.11 * flyF, 34, null, false);
+    card(x, y, w * 1.045, h * 1.045, rot, 0.22 * flyF, 18, null, false);
+    card(x, y, w * 1.10,  h * 1.10,  rot, 0.11 * flyF, 34, null, false);
   }
   const sheenT = clamp((pt - 0.62) / 0.38, 0, 1);
   const sheenP = pt > 0.62 ? Math.sin(Math.PI * sheenT) > 0.02 ? sheenT : null : null;
-  card(cxx, cyy, cw, ch, crot, cardA * swapA, blurA + swapB, sheenP, true);
+  card(x, y, w, h, rot, cardA, blurA, sheenP, true);
 
-  /* ⑥ 提示 + 右上角关闭按钮（缩放交给滚轮 / 双击 / 捏合） */
-  if (e > 0.88 && focus.open){
+  /* ⑥ 关闭提示 */
+  if (e > 0.88){
     ctx.globalCompositeOperation = 'source-over';
-    const fade = (e - 0.88) / 0.12;
-    ctx.globalAlpha = fade;
+    ctx.globalAlpha = (e - 0.88) / 0.12;
     ctx.fillStyle = 'rgba(255,236,200,.72)';
     ctx.font = '500 15px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const tip = MOBILE ? '捏合缩放 · 双击放大 · 点照片外关闭'
-                       : '滚轮缩放 · 双击放大 · 拖动平移 · 点击照片外关闭';
-    ctx.fillText(tip, CX, Math.max(34, cyy - ch / 2 - 28));
-
-    const bs = 21;
-    const bx = W - 60, byy = 58 + bs;
-    const hov = hoverBtn && hoverBtn.k === 'close';
-    ctx.globalAlpha = fade * (hov ? 1 : 0.92);
-    ctx.beginPath(); ctx.arc(bx, byy, hov ? bs + 2 : bs, 0, TAU);
-    ctx.fillStyle = hov ? 'rgba(255,236,200,.20)' : 'rgba(6,10,18,.62)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,232,180,' + (hov ? 0.95 : 0.5) + ')';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    ctx.fillStyle = hov ? '#fff8e6' : 'rgba(255,240,214,.92)';
-    ctx.font = '600 14px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
-    ctx.fillText('✕', bx, byy + 0.5);
-    focus.btns = [{ k: 'close', x: bx, y: byy, r: bs + 7 }];
+    ctx.fillText('点击任意处关闭', CX, y - h/2 - 26);
     ctx.globalAlpha = 1;
-  } else {
-    focus.btns = null;
   }
   ctx.restore();
 }
@@ -1501,17 +1473,8 @@ if (qs.get('t')) seekTo = parseFloat(qs.get('t')) || 0;
 if (qs.get('r')) yaw = parseFloat(qs.get('r')) || 0;   // 调试 / 分享时固定视角
 if (qs.get('z')) zoom = clamp(parseFloat(qs.get('z')) || 1, 1, 1.6);
 const DBG_FREEZE = qs.get('freeze') !== null ? clamp(parseFloat(qs.get('freeze')) || 0, 0, 1) : null;
-const DBG_GZ = qs.get('gz') !== null ? clamp(parseFloat(qs.get('gz')) || 1, 1, 3.6) : null;
-if (qs.get('photo')) setTimeout(function(){        // 调试：?photo=1 直接展开；?gz=2.4 预置手势缩放
-  const want = qs.get('pi');
-  let hit = photoHits[0];
-  if (want !== null) for (const h of photoHits) if (String(h.pi) === want) hit = h;
-  if (hit) openPhoto(hit);
-  if (focus && DBG_GZ !== null){
-    focus.g.z = DBG_GZ; focus.g.zt = DBG_GZ;
-    if (qs.get('gx')){ focus.g.x = focus.g.xt = parseFloat(qs.get('gx')) || 0; }
-    if (qs.get('gy')){ focus.g.y = focus.g.yt = parseFloat(qs.get('gy')) || 0; }
-  }
+if (qs.get('photo')) setTimeout(function(){        // 调试：?photo=1 直接展开第一张
+  if (photoHits.length) openPhoto(photoHits[0]);
 }, 700);
 
 function frame(now){
@@ -1533,27 +1496,20 @@ function frame(now){
 
   photoHits.length = 0;
   if (focus){
-    focus.t = clamp(focus.t + (focus.open ? 0.80 : 1.05) * dt, 0, 1);
+    focus.t = clamp(focus.t + (focus.open ? 0.55 : -1.45) * dt, 0, 1);   // 打开约 1.8 秒（原来 0.57 秒）
     if (!focus.open && focus.t <= 0) focus = null;
-  }
-  /* 手势值缓动：捏合/拖动跟手但不抖，松手后平滑回弹 */
-  if (focus && focus.g){
-    const gk = clamp(dt * 15, 0, 1), G = focus.g;
-    G.z   += (G.zt - G.z) * gk;
-    G.x   += (G.xt - G.x) * gk;
-    G.y   += (G.yt - G.y) * gk;
-    G.rot += (G.rt - G.rot) * gk;
-    if (focus.sv > 0) focus.sv = Math.max(0, focus.sv - dt * 3.6);
   }
 
   /* 粒子扩散：打开照片时炸开，关闭时收拢 */
   const bTarget = (focus && focus.open) ? 1 : 0;
-  const bSpeed = bTarget > burst ? 1.70 : 1.10;
+  const bSpeed = bTarget > burst ? 2.2 : 1.8;
   burst = clamp(burst + Math.sign(bTarget - burst) * bSpeed * dt, 0, 1);
   if (Math.abs(bTarget - burst) < 0.004) burst = bTarget;
 
+  updateFocusParts(dt);                   // 渐变粒子：发射 + 运动
+
   /* 扩散时整棵树跟着转起来 */
-  if (focus && focus.open) yaw -= 3.0 * burst * dt;
+  if (focus && focus.open) yaw -= 6.5 * burst * (1 - clamp(focus.t / 0.78, 0, 1)) * dt;   // 转起来后逐渐收住，避免长时间空转
 
   if (DBG_FREEZE !== null && focus){        // 调试：?photo=1&freeze=0.45 定格过渡帧
     focus.t = DBG_FREEZE;
@@ -1617,80 +1573,18 @@ function pickPhoto(p, pad){
 function openPhoto(h){
   if (!h) return;
   focus = { pi: h.pi, o: h.o, x0: h.x, y0: h.y, r0: Math.max(h.r, 8), t: 0, open: true,
-            spin: h.x < CX ? 1 : -1,
-            /* 手势状态：z 当前 / zt 目标缩放，x,y 当前 / xt,yt 目标平移，rot 旋转 */
-            g: { z: 1, zt: 1, x: 0, xt: 0, y: 0, yt: 0, rot: 0, rt: 0 },
-            rect: null, sv: 0, svd: 1 };
+            spin: h.x < CX ? 1 : -1 };
   hoverOrn = null;
   cv.style.cursor = 'zoom-out';
 }
 function closePhoto(){
-  if (focus) { focus.open = false; focus.g.zt = 1; cv.style.cursor = 'grab'; }
+  if (focus) { focus.open = false; cv.style.cursor = 'grab'; }
 }
-/* 缩放到指定倍数；回到 1 倍时顺手清掉平移和旋转 */
-function photoZoomTo(z){
-  if (!focus) return;
-  focus.g.zt = clamp(z, 1, 3.6);
-  if (focus.g.zt <= 1.01){ focus.g.xt = 0; focus.g.yt = 0; focus.g.rt = 0; }
-}
-/* 左右滑动换下一张 / 上一张，带滑动方向的新卡入场 */
-function switchPhoto(dir){
-  if (!focus) return;
-  const pics = orn.filter(function(o){ return o.kind === 'photo'; });
-  if (!pics.length) return;
-  let idx = -1;
-  for (let i = 0; i < pics.length; i++) if (pics[i].pi === focus.pi) idx = i;
-  if (idx < 0) idx = 0;
-  const nxt = pics[(idx + dir + pics.length) % pics.length];
-  const pr = proj(nxt.ang, nxt.r, nxt.t);
-  focus.pi = nxt.pi;
-  focus.o  = nxt;
-  focus.x0 = pr.x;
-  focus.y0 = pr.y + nxt.jy;
-  focus.r0 = Math.max(nxt.size * 0.96, 8);
-  focus.spin = pr.x < CX ? 1 : -1;
-  const g = focus.g;
-  g.z = 1; g.zt = 1; g.x = 0; g.xt = 0; g.y = 0; g.yt = 0; g.rot = 0; g.rt = 0;
-  focus.sv = 1; focus.svd = dir;
-}
-/* 点是否落在放大后的照片上 */
-function inPhotoCard(p){
-  const r = focus && focus.rect;
-  if (!r || !p) return false;
-  return Math.abs(p.x - r.x) < r.w * 0.5 + 10 && Math.abs(p.y - r.y) < r.h * 0.5 + 10;
-}
-/* 点是否落在缩放控制按钮上 */
-function pickBtn(p){
-  if (!focus || !focus.btns || !p) return null;
-  for (let i = 0; i < focus.btns.length; i++){
-    const b = focus.btns[i];
-    if (Math.hypot(p.x - b.x, p.y - b.y) < b.r) return b;
-  }
-  return null;
-}
-
-let fdrag = null, fpinch = null, lastTapAt = 0, hoverBtn = null;   // 照片手势：单指拖动 / 双指捏合 / 双击判定 / 悬停按钮
 
 cv.addEventListener('pointerdown', function(e){
   ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
   if (ptrs.size === 1){ dragAcc = 0; downAt = performance.now(); yawVel = 0; }
-  if (focus && focus.open && focus.g){
-    /* 照片已展开：手势交给自己处理，不再旋转整棵树 */
-    if (ptrs.size === 1){
-      fdrag = { x: e.clientX, y: e.clientY, gx: focus.g.xt, gy: focus.g.yt };
-    }
-    if (ptrs.size === 2){
-      const it = Array.from(ptrs.values());
-      fpinch = {
-        d: Math.hypot(it[0].x - it[1].x, it[0].y - it[1].y) || 1,
-        a: Math.atan2(it[1].y - it[0].y, it[1].x - it[0].x),
-        z: focus.g.zt, rot: focus.g.rt,
-        cx: (it[0].x + it[1].x) / 2, cy: (it[0].y + it[1].y) / 2,
-        gx: focus.g.xt, gy: focus.g.yt
-      };
-      fdrag = null;
-    }
-  } else if (ptrs.size === 2){
+  if (ptrs.size === 2){
     const it = Array.from(ptrs.values());
     pinchBase = Math.hypot(it[0].x - it[1].x, it[0].y - it[1].y) || 1;
     pinchStartZoom = zoom;
@@ -1702,15 +1596,7 @@ cv.addEventListener('pointerdown', function(e){
 cv.addEventListener('pointermove', function(e){
   const p = ptrs.get(e.pointerId);
   if (!p){
-    /* 悬停：照片上显示可点击；展开后按钮区给出指针手势 */
-    if (focus && focus.open){
-      const lp0 = toLogical(e);
-      hoverBtn = pickBtn(lp0);
-      if (hoverBtn) cv.style.cursor = 'pointer';
-      else if (inPhotoCard(lp0)) cv.style.cursor = focus.g.zt > 1.02 ? 'grab' : 'default';
-      else cv.style.cursor = 'zoom-out';
-      return;
-    }
+    /* 悬停：照片上显示可点击 */
     if (!focus){
       const hit = pickPhoto(toLogical(e), 1.35);
       hoverOrn = hit ? hit.o : null;
@@ -1721,46 +1607,7 @@ cv.addEventListener('pointermove', function(e){
   const dx = e.clientX - p.x;
   p.x = e.clientX; p.y = e.clientY;
 
-  if (focus && focus.open && focus.g){                 // 放大时：手势全给照片
-    const sc = W / (cv.clientWidth || W);
-    if (ptrs.size >= 2 && fpinch){
-      const it = Array.from(ptrs.values());
-      const d = Math.hypot(it[0].x - it[1].x, it[0].y - it[1].y) || 1;
-      const a = Math.atan2(it[1].y - it[0].y, it[1].x - it[0].x);
-      const mx = (it[0].x + it[1].x) / 2, my = (it[0].y + it[1].y) / 2;
-      focus.g.zt = clamp(fpinch.z * d / fpinch.d, 1, 3.6);
-      let da = a - fpinch.a;
-      while (da >  Math.PI) da -= TAU;
-      while (da < -Math.PI) da += TAU;
-      focus.g.rt = clamp(fpinch.rot + da, -0.45, 0.45);
-      if (focus.g.zt > 1.02){
-        focus.g.xt = fpinch.gx + (mx - fpinch.cx) * sc;
-        focus.g.yt = fpinch.gy + (my - fpinch.cy) * sc;
-      }
-      dragAcc += 20;
-      e.preventDefault();
-      return;
-    }
-    if (fdrag){
-      const mvx = e.clientX - fdrag.x;
-      const mvy = e.clientY - fdrag.y;
-      dragAcc += Math.abs(mvx) + Math.abs(mvy);
-      if (focus.g.zt > 1.02){
-        /* 已放大：单指拖动平移 */
-        focus.g.xt = fdrag.gx + mvx * sc;
-        focus.g.yt = fdrag.gy + mvy * sc;
-      } else {
-        /* 原始大小：轻微跟手，松手判定横滑换图 / 下滑关闭 */
-        focus.g.xt = mvx * sc * 0.20;
-        focus.g.yt = mvy * sc * 0.20;
-      }
-      e.preventDefault();
-      return;
-    }
-    e.preventDefault();
-    return;
-  }
-  if (focus) { dragAcc += 20; e.preventDefault(); return; }   // 关闭动画中
+  if (focus) { dragAcc += 20; e.preventDefault(); return; }   // 放大时不旋转
 
   if (ptrs.size >= 2){
     const it = Array.from(ptrs.values());
@@ -1783,113 +1630,27 @@ function endPointer(e){
   if (cv.releasePointerCapture){
     try { cv.releasePointerCapture(e.pointerId); } catch(_){}
   }
-  if (ptrs.size !== 0) return;
-  autoResumeAt = performance.now() + 2200;
-
-  /* 照片手势的收尾：捏合结束、横滑换图、下滑关闭、双击缩放、点空白关闭 */
-  if (focus && focus.open && focus.g){
-    const held = performance.now() - downAt;
-    if (fpinch){                                  // 双指操作结束
-      fpinch = null; fdrag = null;
-      if (focus.g.zt <= 1.02){ focus.g.xt = 0; focus.g.yt = 0; focus.g.rt = 0; }
-      dragAcc = 20;
-      return;
+  if (ptrs.size === 0){
+    autoResumeAt = performance.now() + 2200;
+    if (dragAcc < 10 && performance.now() - downAt < 420){
+      if (focus){ closePhoto(); return; }
+      const hit = pickPhoto(toLogical(e), 1.5);
+      if (hit){ openPhoto(hit); return; }
+      replay();
     }
-    if (fdrag){
-      const mvx = e.clientX - fdrag.x;
-      const mvy = e.clientY - fdrag.y;
-      fdrag = null;
-      /* 点右上角 ✕ 关闭（缩放不再有按钮，交给滚轮 / 双击 / 捏合） */
-      if (dragAcc < 12 && held < 430){
-        const bt = pickBtn(toLogical(e));
-        if (bt){ closePhoto(); lastTapAt = 0; return; }
-      }
-      if (focus.g.zt > 1.02){                     // 放大态：保留平移，超出范围自然回弹
-        if (dragAcc < 12 && held < 430){
-          const nw = performance.now();
-          if (nw - lastTapAt < 340){ lastTapAt = 0; photoZoomTo(1); }
-          else lastTapAt = nw;
-        }
-        dragAcc = 20;
-        return;
-      }
-      /* 原始大小：先判手势方向 */
-      if (Math.abs(mvy) > 110 && Math.abs(mvy) > Math.abs(mvx) * 1.15){
-        focus.g.xt = 0; focus.g.yt = 0;
-        closePhoto();
-        return;
-      }
-      if (Math.abs(mvx) > 85 && Math.abs(mvx) > Math.abs(mvy) * 1.15){
-        switchPhoto(mvx < 0 ? 1 : -1);
-        return;
-      }
-      if (dragAcc < 12 && held < 430){
-        const nw = performance.now();
-        const lp = toLogical(e);
-        if (!inPhotoCard(lp)){                     // 点照片外 → 关闭
-          lastTapAt = 0;
-          closePhoto();
-          return;
-        }
-        if (nw - lastTapAt < 340){                 // 双击照片 → 放大 2.6 倍
-          lastTapAt = 0;
-          photoZoomTo(2.6);
-        } else {
-          lastTapAt = nw;
-        }
-        return;
-      }
-      focus.g.xt = 0; focus.g.yt = 0;              // 没达到阈值：回弹
-      return;
-    }
-  }
-
-  if (dragAcc < 10 && performance.now() - downAt < 420){
-    if (focus){ closePhoto(); return; }
-    const hit = pickPhoto(toLogical(e), 1.5);
-    if (hit){ openPhoto(hit); return; }
-    replay();
   }
 }
 cv.addEventListener('pointerup', endPointer);
-cv.addEventListener('pointercancel', function(e){
-  ptrs.delete(e.pointerId);
-  if (ptrs.size === 0){ fpinch = null; fdrag = null; }
-});
+cv.addEventListener('pointercancel', function(e){ ptrs.delete(e.pointerId); });
 
 cv.addEventListener('wheel', function(e){
   e.preventDefault();
-  /* 照片展开时滚轮缩放照片本身（以光标位置为锚点，细节不跑偏），否则缩放视角 */
-  if (focus && focus.open && focus.t > 0.55){
-    const d0 = e.deltaMode === 1 ? e.deltaY * 18 : e.deltaY;
-    const before = focus.g.zt;
-    photoZoomTo(before * Math.exp(-d0 * 0.0015));
-    const zr = focus.g.zt / before;
-    if (Math.abs(zr - 1) > 1e-4){
-      const lp = toLogical(e);
-      const ux = lp.x - CX, uy = lp.y - H * 0.46;
-      focus.g.xt = (focus.g.xt + ux) * zr - ux;
-      focus.g.yt = (focus.g.yt + uy) * zr - uy;
-      if (focus.g.zt <= 1.02){ focus.g.xt = 0; focus.g.yt = 0; }
-    }
-    return;
-  }
   zoom = clamp(zoom * (1 - e.deltaY * 0.0009), 1, 1.6);
 }, {passive: false});
 
 window.addEventListener('keydown', function(e){
   if (e.key === 'Escape'){ closePhoto(); return; }
   if (e.key === ' '){ if (!focus) replay(); return; }
-  if (focus && focus.open && focus.g){
-    if (e.key === 'ArrowUp')      photoZoomTo(focus.g.zt * 1.12);
-    else if (e.key === 'ArrowDown') photoZoomTo(focus.g.zt / 1.12);
-    else if (e.key === '+' || e.key === '=') photoZoomTo(focus.g.zt * 1.25);
-    else if (e.key === '-' || e.key === '_') photoZoomTo(focus.g.zt / 1.25);
-    else if (e.key === 'ArrowLeft')  switchPhoto(-1);
-    else if (e.key === 'ArrowRight') switchPhoto(1);
-    else if (e.key === '0')          photoZoomTo(1);
-    return;
-  }
   if (focus) return;
   if (e.key === 'ArrowLeft'){ yaw += 0.12; yawVel = 0; }
   else if (e.key === 'ArrowRight'){ yaw -= 0.12; yawVel = 0; }
@@ -1900,8 +1661,8 @@ window.addEventListener('keydown', function(e){
 const hintEl = document.getElementById('hint');
 function setHint(){
   const portrait = window.innerHeight > window.innerWidth * 1.05;
-  hintEl.textContent = portrait ? '建议横屏观看 · 拖动旋转 · 点照片放大（可捏合 / 滚轮缩放）'
-                                : '缓慢自转中 · 拖动旋转 · 双指缩放 · 点树上照片放大（滚轮或按钮缩放）';
+  hintEl.textContent = portrait ? '建议横屏观看 · 拖动旋转 · 点照片放大'
+                                : '缓慢自转中 · 拖动旋转 · 双指缩放 · 点树上照片放大 · 空白处重播';
   if (portrait) hintEl.classList.add('on');
 }
 setHint();
@@ -1912,15 +1673,6 @@ resize();
 requestAnimationFrame(frame);
 
 window.__seek = function(ms){ seekTo = ms; startAt = performance.now(); };
-window.__state = function(){          // 调试用：读当前照片手势状态
-  return {
-    open: !!(focus && focus.open), t: focus ? +focus.t.toFixed(2) : -1,
-    z: focus && focus.g ? +focus.g.zt.toFixed(2) : 0,
-    x: focus && focus.g ? Math.round(focus.g.xt) : 0,
-    y: focus && focus.g ? Math.round(focus.g.yt) : 0,
-    pi: focus ? focus.pi : -1
-  };
-};
 })();
 </script>
 </body>
