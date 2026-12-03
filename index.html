@@ -1227,7 +1227,7 @@ function drawFocus(){
   const sheenP = pt > 0.62 ? Math.sin(Math.PI * sheenT) > 0.02 ? sheenT : null : null;
   card(cxx, cyy, cw, ch, crot, cardA * swapA, blurA + swapB, sheenP, true);
 
-  /* ⑥ 手势 / 鼠标提示 + 可点击的缩放控件 */
+  /* ⑥ 提示 + 右上角关闭按钮（缩放交给滚轮 / 双击 / 捏合） */
   if (e > 0.88 && focus.open){
     ctx.globalCompositeOperation = 'source-over';
     const fade = (e - 0.88) / 0.12;
@@ -1236,35 +1236,24 @@ function drawFocus(){
     ctx.font = '500 15px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const tip = MOBILE ? '捏合缩放 · 拖动平移 · 双击放大 · 下滑关闭'
-                       : '滚轮缩放照片 · 拖动平移 · 双击放大 · 左右滑动换图 · 点空白处关闭';
+    const tip = MOBILE ? '捏合缩放 · 双击放大 · 点照片外关闭'
+                       : '滚轮缩放 · 双击放大 · 拖动平移 · 点击照片外关闭';
     ctx.fillText(tip, CX, Math.max(34, cyy - ch / 2 - 28));
 
-    /* 鼠标直接点的控制条：关闭在右上角，放大 / 倍数（点击复位）/ 缩小挂在右侧中间 */
     const bs = 21;
-    const bx = W - 60;
-    const items = [
-      { k: 'close', t: '✕',  fs: 14, x: bx,       y: 58 + bs },
-      { k: 'in',    t: '+',  fs: 18, x: bx,       y: H * 0.5 - 62 },
-      { k: 'reset', t: G.zt > 1.02 ? '×' + G.zt.toFixed(1) : '1:1', fs: 12, x: bx, y: H * 0.5 },
-      { k: 'out',   t: '−',  fs: 18, x: bx,       y: H * 0.5 + 62 }
-    ];
-    focus.btns = [];
-    for (let bi = 0; bi < items.length; bi++){
-      const it2 = items[bi];
-      const hov = hoverBtn && hoverBtn.k === it2.k;
-      ctx.globalAlpha = fade * (hov ? 1 : 0.92);
-      ctx.beginPath(); ctx.arc(it2.x, it2.y, hov ? bs + 2 : bs, 0, TAU);
-      ctx.fillStyle = hov ? 'rgba(255,236,200,.20)' : 'rgba(6,10,18,.62)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255,232,180,' + (hov ? 0.95 : 0.5) + ')';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.fillStyle = hov ? '#fff8e6' : 'rgba(255,240,214,.92)';
-      ctx.font = '600 ' + it2.fs + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
-      ctx.fillText(it2.t, it2.x, it2.y + 0.5);
-      focus.btns.push({ k: it2.k, x: it2.x, y: it2.y, r: bs + 7 });
-    }
+    const bx = W - 60, byy = 58 + bs;
+    const hov = hoverBtn && hoverBtn.k === 'close';
+    ctx.globalAlpha = fade * (hov ? 1 : 0.92);
+    ctx.beginPath(); ctx.arc(bx, byy, hov ? bs + 2 : bs, 0, TAU);
+    ctx.fillStyle = hov ? 'rgba(255,236,200,.20)' : 'rgba(6,10,18,.62)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,232,180,' + (hov ? 0.95 : 0.5) + ')';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = hov ? '#fff8e6' : 'rgba(255,240,214,.92)';
+    ctx.font = '600 14px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+    ctx.fillText('✕', bx, byy + 0.5);
+    focus.btns = [{ k: 'close', x: bx, y: byy, r: bs + 7 }];
     ctx.globalAlpha = 1;
   } else {
     focus.btns = null;
@@ -1810,17 +1799,10 @@ function endPointer(e){
       const mvx = e.clientX - fdrag.x;
       const mvy = e.clientY - fdrag.y;
       fdrag = null;
-      /* 鼠标点控制条：− / 倍数 / + / ✕ */
+      /* 点右上角 ✕ 关闭（缩放不再有按钮，交给滚轮 / 双击 / 捏合） */
       if (dragAcc < 12 && held < 430){
         const bt = pickBtn(toLogical(e));
-        if (bt){
-          if (bt.k === 'in')         photoZoomTo(focus.g.zt * 1.3);
-          else if (bt.k === 'out')   photoZoomTo(focus.g.zt / 1.3);
-          else if (bt.k === 'reset') photoZoomTo(1);
-          else                       closePhoto();
-          lastTapAt = 0;
-          return;
-        }
+        if (bt){ closePhoto(); lastTapAt = 0; return; }
       }
       if (focus.g.zt > 1.02){                     // 放大态：保留平移，超出范围自然回弹
         if (dragAcc < 12 && held < 430){
