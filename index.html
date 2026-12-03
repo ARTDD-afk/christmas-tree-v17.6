@@ -142,6 +142,9 @@ let yawVel = 0;           // 惯性
 let zoom = 1;             // 1 ~ 1.55
 let dragAcc = 0;          // 本次按下累计位移，用于区分“点一下”和“拖动”
 let downAt = 0;
+let autoResumeAt = 0;     // 手动旋转后，隔一会儿再恢复自动缓转
+let lastNow = performance.now();
+const AUTO_SPEED = 0.075; // rad/s，约 84 秒转一圈，向左
 const ptrs = new Map();
 let pinchBase = 0, pinchStartZoom = 1;
 
@@ -1104,11 +1107,16 @@ function frame(now){
   ctx.clearRect(0,0,W,H);
   ctx.fillStyle = '#03050c'; ctx.fillRect(0,0,W,H);
 
-  /* 旋转惯性：松手后继续转一点再停 */
-  if (ptrs.size === 0 && yawVel !== 0){
-    yaw += yawVel;
-    yawVel *= 0.94;
-    if (Math.abs(yawVel) < 0.0004) yawVel = 0;
+  /* 自动缓转（向左）+ 松手后的惯性；拖动时暂停 */
+  const dt = clamp((now - lastNow) / 1000, 0, 0.05);
+  lastNow = now;
+  if (ptrs.size === 0){
+    if (yawVel !== 0){
+      yaw += yawVel;
+      yawVel *= 0.94;
+      if (Math.abs(yawVel) < 0.0004) yawVel = 0;
+    }
+    if (now > autoResumeAt) yaw -= AUTO_SPEED * dt;   // 向左：正面朝画面左侧移动
   }
 
   ctx.save();
@@ -1183,7 +1191,10 @@ function endPointer(e){
   if (cv.releasePointerCapture){
     try { cv.releasePointerCapture(e.pointerId); } catch(_){}
   }
-  if (ptrs.size === 0 && dragAcc < 10 && performance.now() - downAt < 420) replay();
+  if (ptrs.size === 0){
+    autoResumeAt = performance.now() + 2200;
+    if (dragAcc < 10 && performance.now() - downAt < 420) replay();
+  }
 }
 cv.addEventListener('pointerup', endPointer);
 cv.addEventListener('pointercancel', function(e){ ptrs.delete(e.pointerId); });
@@ -1204,7 +1215,7 @@ window.addEventListener('keydown', function(e){
 const hintEl = document.getElementById('hint');
 function setHint(){
   const portrait = window.innerHeight > window.innerWidth * 1.05;
-  hintEl.textContent = portrait ? '建议横屏观看 · 拖动旋转' : '拖动旋转 · 双指缩放 · 轻点重播';
+  hintEl.textContent = portrait ? '建议横屏观看 · 拖动旋转' : '缓慢自转中 · 拖动旋转 · 双指缩放 · 轻点重播';
   if (portrait) hintEl.classList.add('on');
 }
 setHint();
