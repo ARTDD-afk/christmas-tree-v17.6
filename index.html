@@ -666,63 +666,116 @@ function drawLake(T){
   ctx.globalCompositeOperation = 'source-over';
 }
 
-/* ---------- 起飞光带：左右两条横向平行光带 ---------- */
+/* ---------- 起飞光带：两条平行螺旋 ---------- */
 function drawRibbon(T){
-  if (T < TL.liftStart - 60 || T > TL.growEnd + 420) return;
+  if (T < TL.liftStart - 60 || T > TL.growEnd + 480) return;
 
-  const p = starPos(T);
-  const q = starPos(T - 34);
-  const speed = Math.hypot(p.x - q.x, p.y - q.y) / 34;      // px/ms
-  const fadeAll = T > TL.growEnd ? clamp(1 - (T - TL.growEnd) / 420, 0, 1) : 1;
-  const ramp = clamp((T - TL.liftStart) / 300, 0, 1);        // 起飞后渐入
+  const fadeAll = T > TL.growEnd ? clamp(1 - (T - TL.growEnd) / 480, 0, 1) : 1;
+  const ramp = clamp((T - TL.liftStart) / 320, 0, 1);          // 起飞后渐入
   if (fadeAll <= 0 || ramp <= 0) return;
 
-  /* 速度越快拉得越长；静止时收成短须，不会凭空杵着两条长杠 */
-  const spd = clamp(speed / 0.85, 0, 1);
-  const wob = 0.92 + 0.08 * Math.sin(T * 0.006);
-  const lenL = (190 + 330 * spd) * wob;
-  const lenR = (190 + 330 * spd) * (1.84 - wob);
-  const gap = 9;                                             // 两条带的上下间距
-  const baseA = (0.42 + 0.46 * spd) * fadeAll * ramp;
+  const STEP = 8;                    // 回溯采样步长（ms）
+  const BACKMAX = 2200;              // 最多回溯时长
+  const MAXLEN = MOBILE ? 520 : 800; // 轨迹最大长度（px）
+  const TURN = MOBILE ? 0.115 : 0.135; // 每像素弧长的相位增量 → 螺旋圈数
+  const GAP = 15.0;                   // 两股螺旋之间的恒定间距（平行，不交叉）
+
+  /* ① 回溯星的历史轨迹 */
+  const raw = [];
+  for (let b = 0; b <= BACKMAX; b += STEP){
+    const t = T - b;
+    if (t < TL.liftStart) break;
+    const s = starPos(t);
+    raw.push({ x: s.x, y: s.y });
+  }
+  if (raw.length < 5) return;
+
+  /* ② 五点滑动平均，去掉解析式在衔接段的细微抖动 */
+  const sm = [];
+  for (let i = 0; i < raw.length; i++){
+    let sx = 0, sy = 0, n = 0;
+    for (let k = -2; k <= 2; k++){
+      const j = i + k;
+      if (j < 0 || j >= raw.length) continue;
+      sx += raw[j].x; sy += raw[j].y; n++;
+    }
+    sm.push({ x: sx/n, y: sy/n });
+  }
+
+  /* ③ 按弧长裁切，得到等距中心线 */
+  const cl = [{ x: sm[0].x, y: sm[0].y, s: 0 }];
+  let acc = 0;
+  for (let i = 1; i < sm.length; i++){
+    const d = Math.hypot(sm[i].x - sm[i-1].x, sm[i].y - sm[i-1].y);
+    if (d < 0.35) continue;
+    acc += d;
+    if (acc > MAXLEN) break;
+    cl.push({ x: sm[i].x, y: sm[i].y, s: acc });
+  }
+  if (cl.length < 4) return;
+
+  /* ④ 绕圈时路径远长于弦长 → 收平螺旋，避免打结成团 */
+  const chord = Math.hypot(cl[cl.length-1].x - cl[0].x, cl[cl.length-1].y - cl[0].y);
+  const ratio = chord / (cl[cl.length-1].s || 1);
+  const twist = 0.62 + 0.38 * Math.pow(clamp((ratio - 0.18) / 0.42, 0, 1), 0.55);
+
+  const p0 = starPos(T), p1 = starPos(T - 30);
+  const spd = clamp(Math.hypot(p0.x - p1.x, p0.y - p1.y) / 30 / 0.85, 0, 1);
+  const baseA = (0.48 + 0.42 * spd) * fadeAll * ramp;
+  const maxS = cl[cl.length-1].s || 1;
+
+  /* ⑤ 沿法向摆两条相位相同、间距恒定的曲线 → 两条平行螺旋 */
+  const A = [], B = [];
+  for (let i = 0; i < cl.length; i++){
+    const c = cl[i];
+    const a0 = cl[Math.max(0, i-1)], a1 = cl[Math.min(cl.length-1, i+1)];
+    let tx = a1.x - a0.x, ty = a1.y - a0.y;
+    const tl = Math.hypot(tx, ty) || 1;
+    tx /= tl; ty /= tl;
+    const nx = -ty, ny = tx;
+    const u = c.s / maxS;
+    const amp = (1.6 + 8.0 * Math.pow(u, 0.8)) * twist;
+    const ph = c.s * TURN + T * 0.0034;
+    const w = Math.cos(ph);                       // 前后面 → 亮度/粗细起伏
+    const o1 =  GAP * 0.5 + amp * w;
+    const o2 = -GAP * 0.5 + amp * w;
+    A.push({ x: c.x + nx * o1, y: c.y + ny * o1, z: w, u: u });
+    B.push({ x: c.x + nx * o2, y: c.y + ny * o2, z: w, u: u });
+  }
 
   ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'butt';
 
-  /* 一条锥形横向光带：从星的位置向 dir 方向延伸，越远越细越淡 */
-  const streak = function(x0, y0, dir, len, thick, a0, c0, c1){
-    if (len < 8 || a0 <= 0.004) return;
-    const gx = ctx.createLinearGradient(x0, y0, x0 + dir * len, y0);
-    gx.addColorStop(0,    'rgba(' + c0 + ',' + a0.toFixed(3) + ')');
-    gx.addColorStop(0.28, 'rgba(' + c1 + ',' + (a0 * 0.42).toFixed(3) + ')');
-    gx.addColorStop(1,    'rgba(' + c1 + ',0)');
-    ctx.fillStyle = gx;
-    ctx.beginPath();
-    ctx.moveTo(x0, y0 - thick);
-    ctx.lineTo(x0 + dir * len, y0 - thick * 0.12);
-    ctx.lineTo(x0 + dir * len, y0 + thick * 0.12);
-    ctx.lineTo(x0, y0 + thick);
-    ctx.closePath();
-    ctx.fill();
+  const strand = function(arr, wBase, col, alphaK, beadK){
+    for (let i = 1; i < arr.length; i++){
+      const a = arr[i-1], b = arr[i];
+      const u = (a.u + b.u) * 0.5;
+      const zz = 0.5 + 0.5 * ((a.z + b.z) * 0.5);          // 0=背面 1=正面
+      const zf = 0.55 + 0.45 * zz;
+      const bead = 1 - beadK + beadK * Math.pow(zz, 1.7);   // 亮节/暗节 → 弹簧感
+      const al = baseA * alphaK * Math.pow(1 - u, 0.78) * zf * bead;
+      if (al < 0.004) continue;
+      ctx.strokeStyle = 'rgba(' + col + ',' + al.toFixed(3) + ')';
+      ctx.lineWidth = wBase * (0.42 + 0.58 * zf) * (0.5 + 0.5 * (1 - u));
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
   };
 
-  /* ① 外层柔光（左右各一条，上下错开 → 看起来是两条平行的横带） */
-  streak(p.x - 6, p.y - gap, -1, lenL, 9.0, baseA * 0.62, '255,206,132', '255,196,120');
-  streak(p.x + 6, p.y + gap,  1, lenR, 9.0, baseA * 0.62, '255,206,132', '255,196,120');
+  /* ⑥ 每股三层：柔光晕 → 中层 → 亮芯 */
+  for (const arr of [A, B]){
+    strand(arr, 13.0, '255,186,98', 0.17, 0.26);
+    if (!MOBILE) strand(arr, 6.0, '255,218,146', 0.46, 0.44);
+    strand(arr, 2.6, '255,250,234', 0.82, 0.30);
+  }
 
-  /* ② 内层亮芯 */
-  streak(p.x - 4, p.y - gap, -1, lenL * 0.94, 3.2, baseA, '255,252,236', '255,232,178');
-  streak(p.x + 4, p.y + gap,  1, lenR * 0.94, 3.2, baseA, '255,252,236', '255,232,178');
-
-  /* ③ 末端星砂，收尾不至于一刀切 */
-  for (let s = -1; s <= 1; s += 2){
-    const ln = s < 0 ? lenL : lenR;
-    const yy = p.y + s * gap;
-    for (let k = 0; k < 4; k++){
-      const u = 0.42 + 0.19 * k;
-      if (u > 1) break;
-      const sp = (1.2 + 3.4 * (1 - u)) * (0.7 + 0.3 * spd);
-      ctx.globalAlpha = baseA * 0.7 * (1 - u);
-      ctx.drawImage(SP.silver, p.x + s * (ln * u) - sp, yy - sp, sp * 2, sp * 2);
-    }
+  /* ⑦ 尾部星砂，收尾不硬切 */
+  const tail = A[A.length-1];
+  for (let k = 0; k < 5; k++){
+    const u = 0.80 + 0.05 * k;
+    const i = Math.min(A.length - 1, Math.floor(u * (A.length - 1)));
+    const s = (1.6 + 3.0 * u) * (0.7 + 0.3 * spd);
+    ctx.globalAlpha = baseA * 0.55 * (1 - u) * 2.4;
+    ctx.drawImage(SP.silver, B[i].x - s, B[i].y - s, s * 2, s * 2);
   }
 
   ctx.globalAlpha = 1;
