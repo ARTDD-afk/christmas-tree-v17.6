@@ -971,6 +971,10 @@ function drawOrnaments(T, half){
       oyy += Math.sin(o.ph * 1.7) * 90 * b - 50 * b;
       extraA = 1 - 0.12 * b;
     }
+    /* 被点开的照片：卡片飞走后枝头上的原件淡出，交接自然不留重影 */
+    if (focus && focus.o === o){
+      extraA *= 1 - clamp((focus.t - 0.36) / 0.16, 0, 1);
+    }
 
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = 0.44 * glow * pr.d * u * (o.kind === 'photo' ? 0.8 : 1) * extraA;
@@ -1001,66 +1005,139 @@ function drawFocus(){
   if (!focus) return;
   /* 前 40% 时间照片留在枝头不动，让粒子先炸开、树先转起来，再放大 */
   const pt = clamp((focus.t - 0.40) / 0.60, 0, 1);
-  const e = easeOutCubic(pt);
+  const e  = easeOutCubic(pt);
   const eo = easeOutBack(pt);                          // 放大带一点过冲
   const im = photoImgs[focus.pi];
   const fw = Math.min(W * 0.66, 1060);
-  const w = Math.max(focus.r0 * 2, focus.r0 * 2 + (fw - focus.r0 * 2) * eo);
-  const h = w * PHOTO_HW;
-  const x = focus.x0 + (CX - focus.x0) * e;
-  const y = focus.y0 + (H * 0.46 - focus.y0) * e;
-  const rot = (1 - e) * 0.30 * (focus.spin || 1);     // 边放大边回正
+  const w  = Math.max(focus.r0 * 2, focus.r0 * 2 + (fw - focus.r0 * 2) * eo);
+  const h  = w * PHOTO_HW;
+  const x  = focus.x0 + (CX - focus.x0) * e;
+  const y  = focus.y0 + (H * 0.46 - focus.y0) * e;
+  const rot = Math.max(0, 1 - e) * 0.30 * (focus.spin || 1);
+
+  /* 渐变的「显影」峰值：起点和终点都是清晰实片，飞到中段最虚 */
+  const flyF  = Math.sin(Math.PI * pt);
+  const blurA = flyF * (MOBILE ? 6 : 10);
+  const cardA = 1;
+
+  /* 任意进度下的卡片几何（给残影用） */
+  const geomOf = function(pe){
+    const ee = easeOutCubic(pe);
+    const ww = Math.max(focus.r0 * 2, focus.r0 * 2 + (fw - focus.r0 * 2) * easeOutBack(pe));
+    return {
+      w: ww, h: ww * PHOTO_HW,
+      x: focus.x0 + (CX - focus.x0) * ee,
+      y: focus.y0 + (H * 0.46 - focus.y0) * ee,
+      r: Math.max(0, 1 - ee) * 0.30 * (focus.spin || 1)
+    };
+  };
+
+  /* 画一张照片卡：可带模糊、透明度、斜向高光、金框 */
+  const card = function(gx, gy, cw, ch, cr, ca, cblur, sheenPos, frame){
+    const rad = Math.min(18, cw * 0.03);
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = ca;
+    if (cblur > 0.3) ctx.filter = 'blur(' + cblur.toFixed(1) + 'px)';
+    ctx.translate(gx, gy);
+    ctx.rotate(cr);
+    ctx.save();
+    roundRect(ctx, -cw/2, -ch/2, cw, ch, rad);
+    ctx.clip();
+    if (im && im.complete && im.naturalWidth){
+      ctx.drawImage(im, -cw/2, -ch/2, cw, ch);
+    } else {
+      ctx.fillStyle = '#0e1822';
+      ctx.fillRect(-cw/2, -ch/2, cw, ch);
+    }
+    /* 顶部微弱反光 */
+    const sh = ctx.createLinearGradient(0, -ch/2, 0, -ch/2 + ch * 0.45);
+    sh.addColorStop(0, 'rgba(255,255,255,.10)');
+    sh.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sh;
+    ctx.fillRect(-cw/2, -ch/2, cw, ch * 0.45);
+    /* 落定时斜向扫过的一道渐变高光 */
+    if (sheenPos !== null && sheenPos !== undefined){
+      const sx = -cw * 0.8 + cw * 1.6 * sheenPos;
+      const sg = ctx.createLinearGradient(sx - cw * 0.30, -ch * 0.45, sx + cw * 0.30, ch * 0.45);
+      sg.addColorStop(0,   'rgba(255,246,224,0)');
+      sg.addColorStop(0.5, 'rgba(255,250,236,.32)');
+      sg.addColorStop(1,   'rgba(255,246,224,0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(-cw/2, -ch/2, cw, ch);
+    }
+    ctx.restore();
+    ctx.filter = 'none';
+    if (frame){
+      ctx.strokeStyle = 'rgba(255,232,180,.92)';
+      ctx.lineWidth = 1 + 4 * e;
+      roundRect(ctx, -cw/2, -ch/2, cw, ch, rad);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,.22)';
+      ctx.lineWidth = 1;
+      roundRect(ctx, -cw/2 - 4, -ch/2 - 4, cw + 8, ch + 8, rad + 4);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
 
   ctx.save();
   ctx.globalCompositeOperation = 'source-over';
-  const dimT = clamp((focus.t - 0.25) / 0.75, 0, 1);
-  ctx.fillStyle = 'rgba(2,4,10,' + (0.74 * Math.pow(dimT, 1.6)) + ')';
+
+  /* ① 暗场：径向渐变压暗，中间深、边缘略浅，不会一下子变死黑 */
+  const dimT = clamp((focus.t - 0.12) / 0.62, 0, 1);
+  const dA = 0.80 * Math.pow(dimT, 1.4);
+  const dg = ctx.createRadialGradient(CX, H * 0.46, Math.min(W, H) * 0.16,
+                                      CX, H * 0.46, Math.max(W, H) * 0.90);
+  dg.addColorStop(0,   'rgba(2,4,10,' + dA.toFixed(3) + ')');
+  dg.addColorStop(0.70,'rgba(2,4,10,' + (dA * 0.94).toFixed(3) + ')');
+  dg.addColorStop(1,   'rgba(2,4,10,' + (dA * 0.70).toFixed(3) + ')');
+  ctx.fillStyle = dg;
   ctx.fillRect(0, 0, W, H);
 
-  /* 暖金光晕 */
+  /* ② 暖金光晕：从枝头位置漫开的渐变光团，起飞时最亮，落定后留一层柔和底光 */
   ctx.globalCompositeOperation = 'lighter';
-  const gl = ctx.createRadialGradient(x, y, 0, x, y, Math.max(w, h) * 0.78);
-  gl.addColorStop(0, 'rgba(255,206,120,' + (0.20 * e) + ')');
-  gl.addColorStop(1, 'rgba(255,180,80,0)');
+  const hx = focus.x0 + (x - focus.x0) * 0.7;
+  const hy = focus.y0 + (y - focus.y0) * 0.7;
+  const glowR = Math.max(focus.r0 * 3, Math.max(w, h) * 0.58) + 240 * flyF;
+  const glowA = 0.17 * e + 0.24 * flyF;
+  const gl = ctx.createRadialGradient(hx, hy, 0, hx, hy, glowR);
+  gl.addColorStop(0,    'rgba(255,216,142,' + glowA.toFixed(3) + ')');
+  gl.addColorStop(0.40, 'rgba(255,198,108,' + (glowA * 0.42).toFixed(3) + ')');
+  gl.addColorStop(1,    'rgba(255,182,84,0)');
   ctx.fillStyle = gl;
-  ctx.beginPath(); ctx.arc(x, y, Math.max(w, h) * 0.78, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(hx, hy, glowR, 0, TAU); ctx.fill();
 
-  /* 旋转 + 位移变换后，照片以原点为中心绘制 */
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.translate(x, y);
-  ctx.rotate(rot);
-
-  const rad = Math.min(18, w * 0.03);
-  ctx.save();
-  roundRect(ctx, -w/2, -h/2, w, h, rad);
-  ctx.clip();
-  if (im && im.complete && im.naturalWidth){
-    ctx.drawImage(im, -w/2, -h/2, w, h);
-  } else {
-    ctx.fillStyle = '#0e1822';
-    ctx.fillRect(-w/2, -h/2, w, h);
+  /* ③ 起飞瞬间向外推开的一圈柔光环 */
+  if (flyF > 0.02 && !MOBILE){
+    const rr = Math.max(w, h) * 0.5 + 210 * e;
+    ctx.strokeStyle = 'rgba(255,236,196,' + (0.18 * flyF).toFixed(3) + ')';
+    ctx.lineWidth = 30 * flyF + 1;
+    ctx.beginPath(); ctx.arc(x, y, rr, 0, TAU); ctx.stroke();
   }
-  /* 顶部微弱反光 */
-  const sheen = ctx.createLinearGradient(0, -h/2, 0, -h/2 + h * 0.45);
-  sheen.addColorStop(0, 'rgba(255,255,255,.10)');
-  sheen.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = sheen;
-  ctx.fillRect(-w/2, -h/2, w, h * 0.45);
-  ctx.restore();
 
-  /* 金色边框 */
-  ctx.strokeStyle = 'rgba(255,232,180,' + (0.92 * e) + ')';
-  ctx.lineWidth = 1 + 4 * e;
-  roundRect(ctx, -w/2, -h/2, w, h, rad);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,255,255,' + (0.22 * e) + ')';
-  ctx.lineWidth = 1;
-  roundRect(ctx, -w/2 - 4, -h/2 - 4, w + 8, h + 8, rad + 4);
-  ctx.stroke();
-  ctx.restore();   // 结束旋转/位移
+  /* ④ 渐隐残影：飞行途中身后留几层越来越淡的拖影，强化「渐变」的动势 */
+  if (!MOBILE){
+    for (let k = 3; k >= 1; k--){
+      const pp = pt - 0.052 * k;
+      if (pp <= 0.04) continue;
+      const g = geomOf(pp);
+      card(g.x, g.y, g.w, g.h, g.r, (0.16 * flyF) / k, 3 + 1.6 * k, null, false);
+    }
+  }
 
-  /* 关闭提示 */
+  /* ⑤ 主卡片：飞行途中带柔光晕影（照片自己的虚化铺散），落定瞬间一道斜向高光扫过 */
+  if (!MOBILE && flyF > 0.02){
+    card(x, y, w * 1.045, h * 1.045, rot, 0.22 * flyF, 18, null, false);
+    card(x, y, w * 1.10,  h * 1.10,  rot, 0.11 * flyF, 34, null, false);
+  }
+  const sheenT = clamp((pt - 0.62) / 0.38, 0, 1);
+  const sheenP = pt > 0.62 ? Math.sin(Math.PI * sheenT) > 0.02 ? sheenT : null : null;
+  card(x, y, w, h, rot, cardA, blurA, sheenP, true);
+
+  /* ⑥ 关闭提示 */
   if (e > 0.88){
+    ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = (e - 0.88) / 0.12;
     ctx.fillStyle = 'rgba(255,236,200,.72)';
     ctx.font = '500 15px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
@@ -1409,7 +1486,7 @@ function pickPhoto(p, pad){
 }
 function openPhoto(h){
   if (!h) return;
-  focus = { pi: h.pi, x0: h.x, y0: h.y, r0: Math.max(h.r, 8), t: 0, open: true,
+  focus = { pi: h.pi, o: h.o, x0: h.x, y0: h.y, r0: Math.max(h.r, 8), t: 0, open: true,
             spin: h.x < CX ? 1 : -1 };
   hoverOrn = null;
   cv.style.cursor = 'zoom-out';
