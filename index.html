@@ -1227,23 +1227,47 @@ function drawFocus(){
   const sheenP = pt > 0.62 ? Math.sin(Math.PI * sheenT) > 0.02 ? sheenT : null : null;
   card(cxx, cyy, cw, ch, crot, cardA * swapA, blurA + swapB, sheenP, true);
 
-  /* ⑥ 手势提示 */
-  if (e > 0.88){
+  /* ⑥ 手势 / 鼠标提示 + 可点击的缩放控件 */
+  if (e > 0.88 && focus.open){
     ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = (e - 0.88) / 0.12;
+    const fade = (e - 0.88) / 0.12;
+    ctx.globalAlpha = fade;
     ctx.fillStyle = 'rgba(255,236,200,.72)';
     ctx.font = '500 15px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const tip = MOBILE ? '捏合缩放 · 拖动平移 · 双击放大 · 下滑关闭'
-                       : '滚轮 / 双指缩放 · 拖动平移 · 双击放大 · 左右滑动换图 · 点空白处关闭';
+                       : '滚轮缩放照片 · 拖动平移 · 双击放大 · 左右滑动换图 · 点空白处关闭';
     ctx.fillText(tip, CX, Math.max(34, cyy - ch / 2 - 28));
-    if (G.zt > 1.02){
-      ctx.fillStyle = 'rgba(255,236,200,.5)';
-      ctx.font = '500 13px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
-      ctx.fillText('×' + G.zt.toFixed(1), CX, Math.min(H - 30, cyy + ch / 2 + 26));
+
+    /* 鼠标直接点的控制条：关闭在右上角，放大 / 倍数（点击复位）/ 缩小挂在右侧中间 */
+    const bs = 21;
+    const bx = W - 60;
+    const items = [
+      { k: 'close', t: '✕',  fs: 14, x: bx,       y: 58 + bs },
+      { k: 'in',    t: '+',  fs: 18, x: bx,       y: H * 0.5 - 62 },
+      { k: 'reset', t: G.zt > 1.02 ? '×' + G.zt.toFixed(1) : '1:1', fs: 12, x: bx, y: H * 0.5 },
+      { k: 'out',   t: '−',  fs: 18, x: bx,       y: H * 0.5 + 62 }
+    ];
+    focus.btns = [];
+    for (let bi = 0; bi < items.length; bi++){
+      const it2 = items[bi];
+      const hov = hoverBtn && hoverBtn.k === it2.k;
+      ctx.globalAlpha = fade * (hov ? 1 : 0.92);
+      ctx.beginPath(); ctx.arc(it2.x, it2.y, hov ? bs + 2 : bs, 0, TAU);
+      ctx.fillStyle = hov ? 'rgba(255,236,200,.20)' : 'rgba(6,10,18,.62)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,232,180,' + (hov ? 0.95 : 0.5) + ')';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = hov ? '#fff8e6' : 'rgba(255,240,214,.92)';
+      ctx.font = '600 ' + it2.fs + 'px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
+      ctx.fillText(it2.t, it2.x, it2.y + 0.5);
+      focus.btns.push({ k: it2.k, x: it2.x, y: it2.y, r: bs + 7 });
     }
     ctx.globalAlpha = 1;
+  } else {
+    focus.btns = null;
   }
   ctx.restore();
 }
@@ -1646,8 +1670,17 @@ function inPhotoCard(p){
   if (!r || !p) return false;
   return Math.abs(p.x - r.x) < r.w * 0.5 + 10 && Math.abs(p.y - r.y) < r.h * 0.5 + 10;
 }
+/* 点是否落在缩放控制按钮上 */
+function pickBtn(p){
+  if (!focus || !focus.btns || !p) return null;
+  for (let i = 0; i < focus.btns.length; i++){
+    const b = focus.btns[i];
+    if (Math.hypot(p.x - b.x, p.y - b.y) < b.r) return b;
+  }
+  return null;
+}
 
-let fdrag = null, fpinch = null, lastTapAt = 0;   // 照片手势：单指拖动 / 双指捏合 / 双击判定
+let fdrag = null, fpinch = null, lastTapAt = 0, hoverBtn = null;   // 照片手势：单指拖动 / 双指捏合 / 双击判定 / 悬停按钮
 
 cv.addEventListener('pointerdown', function(e){
   ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
@@ -1680,7 +1713,15 @@ cv.addEventListener('pointerdown', function(e){
 cv.addEventListener('pointermove', function(e){
   const p = ptrs.get(e.pointerId);
   if (!p){
-    /* 悬停：照片上显示可点击 */
+    /* 悬停：照片上显示可点击；展开后按钮区给出指针手势 */
+    if (focus && focus.open){
+      const lp0 = toLogical(e);
+      hoverBtn = pickBtn(lp0);
+      if (hoverBtn) cv.style.cursor = 'pointer';
+      else if (inPhotoCard(lp0)) cv.style.cursor = focus.g.zt > 1.02 ? 'grab' : 'default';
+      else cv.style.cursor = 'zoom-out';
+      return;
+    }
     if (!focus){
       const hit = pickPhoto(toLogical(e), 1.35);
       hoverOrn = hit ? hit.o : null;
@@ -1769,6 +1810,18 @@ function endPointer(e){
       const mvx = e.clientX - fdrag.x;
       const mvy = e.clientY - fdrag.y;
       fdrag = null;
+      /* 鼠标点控制条：− / 倍数 / + / ✕ */
+      if (dragAcc < 12 && held < 430){
+        const bt = pickBtn(toLogical(e));
+        if (bt){
+          if (bt.k === 'in')         photoZoomTo(focus.g.zt * 1.3);
+          else if (bt.k === 'out')   photoZoomTo(focus.g.zt / 1.3);
+          else if (bt.k === 'reset') photoZoomTo(1);
+          else                       closePhoto();
+          lastTapAt = 0;
+          return;
+        }
+      }
       if (focus.g.zt > 1.02){                     // 放大态：保留平移，超出范围自然回弹
         if (dragAcc < 12 && held < 430){
           const nw = performance.now();
@@ -1824,10 +1877,19 @@ cv.addEventListener('pointercancel', function(e){
 
 cv.addEventListener('wheel', function(e){
   e.preventDefault();
-  /* 照片展开时滚轮缩放照片本身，否则缩放视角 */
+  /* 照片展开时滚轮缩放照片本身（以光标位置为锚点，细节不跑偏），否则缩放视角 */
   if (focus && focus.open && focus.t > 0.55){
-    const dt2 = e.deltaMode === 1 ? e.deltaY * 18 : e.deltaY;
-    photoZoomTo(focus.g.zt * (1 - dt2 * 0.0016));
+    const d0 = e.deltaMode === 1 ? e.deltaY * 18 : e.deltaY;
+    const before = focus.g.zt;
+    photoZoomTo(before * Math.exp(-d0 * 0.0015));
+    const zr = focus.g.zt / before;
+    if (Math.abs(zr - 1) > 1e-4){
+      const lp = toLogical(e);
+      const ux = lp.x - CX, uy = lp.y - H * 0.46;
+      focus.g.xt = (focus.g.xt + ux) * zr - ux;
+      focus.g.yt = (focus.g.yt + uy) * zr - uy;
+      if (focus.g.zt <= 1.02){ focus.g.xt = 0; focus.g.yt = 0; }
+    }
     return;
   }
   zoom = clamp(zoom * (1 - e.deltaY * 0.0009), 1, 1.6);
@@ -1839,6 +1901,8 @@ window.addEventListener('keydown', function(e){
   if (focus && focus.open && focus.g){
     if (e.key === 'ArrowUp')      photoZoomTo(focus.g.zt * 1.12);
     else if (e.key === 'ArrowDown') photoZoomTo(focus.g.zt / 1.12);
+    else if (e.key === '+' || e.key === '=') photoZoomTo(focus.g.zt * 1.25);
+    else if (e.key === '-' || e.key === '_') photoZoomTo(focus.g.zt / 1.25);
     else if (e.key === 'ArrowLeft')  switchPhoto(-1);
     else if (e.key === 'ArrowRight') switchPhoto(1);
     else if (e.key === '0')          photoZoomTo(1);
@@ -1854,8 +1918,8 @@ window.addEventListener('keydown', function(e){
 const hintEl = document.getElementById('hint');
 function setHint(){
   const portrait = window.innerHeight > window.innerWidth * 1.05;
-  hintEl.textContent = portrait ? '建议横屏观看 · 拖动旋转 · 点照片放大（可捏合缩放）'
-                                : '缓慢自转中 · 拖动旋转 · 双指缩放 · 点树上照片放大（可捏合/拖动/双击）';
+  hintEl.textContent = portrait ? '建议横屏观看 · 拖动旋转 · 点照片放大（可捏合 / 滚轮缩放）'
+                                : '缓慢自转中 · 拖动旋转 · 双指缩放 · 点树上照片放大（滚轮或按钮缩放）';
   if (portrait) hintEl.classList.add('on');
 }
 setHint();
