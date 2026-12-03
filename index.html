@@ -124,6 +124,7 @@ const photoImgs = PHOTOS.map(function(src){
 const photoHits = [];                   // 每帧收集：可点击的照片位置
 let focus = null;                       // 放大中的照片 {pi,x0,y0,r0,t,open}
 let hoverOrn = null;                    // 鼠标悬停的挂饰
+let burst = 0;                          // 点照片时的粒子扩散量 0→1
 
 function roundRect(c, x, y, w, h, r){
   c.beginPath();
@@ -258,6 +259,13 @@ const parts = [];
       dur: rand(620, 820),
       bright: bright
     });
+  }
+  /* 扩散用的随机方向/速度，预生成避免每帧抖动 */
+  for (const p of parts){
+    p.bx = rand(-1, 1);
+    p.by = rand(-1.15, 0.65);
+    p.bs = rand(0.55, 1.55);
+    p.br = rand(0.6, 1.9);
   }
 })();
 
@@ -710,7 +718,7 @@ function drawTree(T, half){
 
   ctx.globalCompositeOperation = 'lighter';
 
-  const bodyA = clamp((T - TL.growStart - 900) / 1500, 0, 1);
+  const bodyA = clamp((T - TL.growStart - 900) / 1500, 0, 1) * (1 - 0.82 * burst);
   if (bodyA > 0 && half === 0){
     /* 树体体积光：多层收窄的轮廓叠出软边，避免出现硬三角边 */
     const cg = ctx.createLinearGradient(0, BASE_Y, 0, TOP_Y);
@@ -760,6 +768,15 @@ function drawTree(T, half){
                    * (0.82 + 0.18 * pr.d);
     }
     if (alpha <= 0.01) continue;
+
+    /* 扩散：向外炸开 + 向上飘散 */
+    if (burst > 0.002){
+      const b = burst;
+      x += (pr.x - CX) * 2.6 * b * p.br + p.bx * 170 * b * p.bs;
+      y += p.by * 170 * b * p.bs - 66 * b * p.br;
+      alpha *= 1 - 0.12 * b;
+      size *= 1 + 0.45 * b;
+    }
     ctx.globalAlpha = clamp(alpha, 0, 1);
     const d = size * 3.4;
     ctx.drawImage(SP[p.hue], x - d/2, y - d/2, d, d);
@@ -774,7 +791,7 @@ function drawTree(T, half){
       const ry = HORIZON + 10 + (BASE_Y - pr.y) * 0.26;
       if (ry > H + 30) continue;
       const d = p.size * 3.0;
-      ctx.globalAlpha = clamp(p.a * 0.22 * (1 - (ry - HORIZON) / 320), 0, 1);
+      ctx.globalAlpha = clamp(p.a * 0.22 * (1 - (ry - HORIZON) / 320), 0, 1) * (1 - 0.9 * burst);
       ctx.drawImage(SP[p.hue], pr.x - d/2, ry - d/2, d, d);
     }
   }
@@ -793,9 +810,10 @@ function drawTree(T, half){
   }
   ctx.globalCompositeOperation = 'source-over';
 
-  if (half === 1 && T > TL.stripStart){
+  if (half === 1 && T > TL.stripStart && burst < 0.98){
     const prog = clamp((T - TL.stripStart) / (TL.stripEnd - TL.stripStart), 0, 1);
     const n = 220;
+    const bFade = 1 - 0.92 * burst;
     ctx.globalCompositeOperation = 'lighter';
     for (let pass = 0; pass < 2; pass++){
       ctx.beginPath();
@@ -806,10 +824,10 @@ function drawTree(T, half){
         else ctx.lineTo(h.x, h.y);
       }
       if (pass === 0){
-        ctx.strokeStyle = 'rgba(255,206,120,'+(0.15 * pulse)+')';
+        ctx.strokeStyle = 'rgba(255,206,120,'+(0.15 * pulse * bFade)+')';
         ctx.lineWidth = 8;
       } else {
-        ctx.strokeStyle = 'rgba(255,252,236,'+(0.62 * pulse)+')';
+        ctx.strokeStyle = 'rgba(255,252,236,'+(0.62 * pulse * bFade)+')';
         ctx.lineWidth = 1.6;
       }
       ctx.lineJoin = 'round'; ctx.lineCap = 'round';
@@ -820,7 +838,7 @@ function drawTree(T, half){
       const h = helix((i + 0.5) / 46 * prog);
       const tw = 0.55 + 0.45 * Math.sin(T * 0.0035 + i * 1.3);
       const s = 4.6 + tw * 3.4;
-      ctx.globalAlpha = (0.55 + 0.4 * tw) * (0.78 + 0.22 * (h.c*0.5 + 0.5));
+      ctx.globalAlpha = (0.55 + 0.4 * tw) * (0.78 + 0.22 * (h.c*0.5 + 0.5)) * bFade;
       ctx.drawImage(SP.warm, h.x - s, h.y - s, s*2, s*2);
     }
     ctx.globalAlpha = 1;
@@ -944,24 +962,33 @@ function drawOrnaments(T, half){
       ? (1 + 0.05 * Math.sin(T * 0.0027 + o.ph) + (hoverOrn === o ? 0.16 : 0))
       : 1);
     const oy = pr.y + o.jy;
+    let ox = pr.x;
+    let oyy = oy;
+    let extraA = 1;
+    if (burst > 0.002){
+      const b = burst;
+      ox  += (pr.x - CX) * 2.0 * b + Math.cos(o.ph) * 90 * b;
+      oyy += Math.sin(o.ph * 1.7) * 90 * b - 50 * b;
+      extraA = 1 - 0.12 * b;
+    }
 
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = 0.44 * glow * pr.d * u * (o.kind === 'photo' ? 0.8 : 1);
+    ctx.globalAlpha = 0.44 * glow * pr.d * u * (o.kind === 'photo' ? 0.8 : 1) * extraA;
     const gsz = s * 4.2 * glow;
-    ctx.drawImage(SP[o.color], pr.x - gsz/2, oy - gsz/2, gsz, gsz);
+    ctx.drawImage(SP[o.color], ox - gsz/2, oyy - gsz/2, gsz, gsz);
 
     ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = clamp(0.82 + 0.18*tw, 0, 1) * pr.d * u;
-    drawOrnShape(o, pr.x, oy, s, o.color);
+    ctx.globalAlpha = clamp(0.82 + 0.18*tw, 0, 1) * pr.d * u * extraA;
+    drawOrnShape(o, ox, oyy, s, o.color);
 
-    if (o.kind === 'photo' && half === 1){
-      if (u > 0.55) photoHits.push({ o: o, pi: o.pi, x: pr.x, y: oy, r: s * 0.96 });
+    if (o.kind === 'photo' && half === 1 && burst < 0.05){
+      if (u > 0.55) photoHits.push({ o: o, pi: o.pi, x: ox, y: oyy, r: s * 0.96 });
       if (hoverOrn === o){
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = 0.55 * pr.d;
         ctx.strokeStyle = 'rgba(255,244,212,.9)';
         ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.arc(pr.x, oy, s * 1.10, 0, TAU); ctx.stroke();
+        ctx.beginPath(); ctx.arc(ox, oyy, s * 1.10, 0, TAU); ctx.stroke();
       }
     }
   }
@@ -972,17 +999,22 @@ function drawOrnaments(T, half){
 /* ---------- 照片放大 ---------- */
 function drawFocus(){
   if (!focus) return;
-  const e = easeOutCubic(clamp(focus.t, 0, 1));
+  /* 前 40% 时间照片留在枝头不动，让粒子先炸开、树先转起来，再放大 */
+  const pt = clamp((focus.t - 0.40) / 0.60, 0, 1);
+  const e = easeOutCubic(pt);
+  const eo = easeOutBack(pt);                          // 放大带一点过冲
   const im = photoImgs[focus.pi];
   const fw = Math.min(W * 0.66, 1060);
-  const w = focus.r0 * 2 + (fw - focus.r0 * 2) * e;
+  const w = Math.max(focus.r0 * 2, focus.r0 * 2 + (fw - focus.r0 * 2) * eo);
   const h = w * PHOTO_HW;
   const x = focus.x0 + (CX - focus.x0) * e;
   const y = focus.y0 + (H * 0.46 - focus.y0) * e;
+  const rot = (1 - e) * 0.30 * (focus.spin || 1);     // 边放大边回正
 
   ctx.save();
   ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = 'rgba(2,4,10,' + (0.74 * e) + ')';
+  const dimT = clamp((focus.t - 0.25) / 0.75, 0, 1);
+  ctx.fillStyle = 'rgba(2,4,10,' + (0.74 * Math.pow(dimT, 1.6)) + ')';
   ctx.fillRect(0, 0, W, H);
 
   /* 暖金光晕 */
@@ -993,35 +1025,39 @@ function drawFocus(){
   ctx.fillStyle = gl;
   ctx.beginPath(); ctx.arc(x, y, Math.max(w, h) * 0.78, 0, TAU); ctx.fill();
 
-  /* 照片本体 */
+  /* 旋转 + 位移变换后，照片以原点为中心绘制 */
   ctx.globalCompositeOperation = 'source-over';
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+
   const rad = Math.min(18, w * 0.03);
   ctx.save();
-  roundRect(ctx, x - w/2, y - h/2, w, h, rad);
+  roundRect(ctx, -w/2, -h/2, w, h, rad);
   ctx.clip();
   if (im && im.complete && im.naturalWidth){
-    ctx.drawImage(im, x - w/2, y - h/2, w, h);
+    ctx.drawImage(im, -w/2, -h/2, w, h);
   } else {
     ctx.fillStyle = '#0e1822';
-    ctx.fillRect(x - w/2, y - h/2, w, h);
+    ctx.fillRect(-w/2, -h/2, w, h);
   }
   /* 顶部微弱反光 */
-  const sheen = ctx.createLinearGradient(0, y - h/2, 0, y - h/2 + h * 0.45);
+  const sheen = ctx.createLinearGradient(0, -h/2, 0, -h/2 + h * 0.45);
   sheen.addColorStop(0, 'rgba(255,255,255,.10)');
   sheen.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = sheen;
-  ctx.fillRect(x - w/2, y - h/2, w, h * 0.45);
+  ctx.fillRect(-w/2, -h/2, w, h * 0.45);
   ctx.restore();
 
   /* 金色边框 */
   ctx.strokeStyle = 'rgba(255,232,180,' + (0.92 * e) + ')';
   ctx.lineWidth = 1 + 4 * e;
-  roundRect(ctx, x - w/2, y - h/2, w, h, rad);
+  roundRect(ctx, -w/2, -h/2, w, h, rad);
   ctx.stroke();
   ctx.strokeStyle = 'rgba(255,255,255,' + (0.22 * e) + ')';
   ctx.lineWidth = 1;
-  roundRect(ctx, x - w/2 - 4, y - h/2 - 4, w + 8, h + 8, rad + 4);
+  roundRect(ctx, -w/2 - 4, -h/2 - 4, w + 8, h + 8, rad + 4);
   ctx.stroke();
+  ctx.restore();   // 结束旋转/位移
 
   /* 关闭提示 */
   if (e > 0.88){
@@ -1275,6 +1311,7 @@ const qs = new URLSearchParams(location.search);
 if (qs.get('t')) seekTo = parseFloat(qs.get('t')) || 0;
 if (qs.get('r')) yaw = parseFloat(qs.get('r')) || 0;   // 调试 / 分享时固定视角
 if (qs.get('z')) zoom = clamp(parseFloat(qs.get('z')) || 1, 1, 1.6);
+const DBG_FREEZE = qs.get('freeze') !== null ? clamp(parseFloat(qs.get('freeze')) || 0, 0, 1) : null;
 if (qs.get('photo')) setTimeout(function(){        // 调试：?photo=1 直接展开第一张
   if (photoHits.length) openPhoto(photoHits[0]);
 }, 700);
@@ -1298,8 +1335,22 @@ function frame(now){
 
   photoHits.length = 0;
   if (focus){
-    focus.t = clamp(focus.t + (focus.open ? 3.4 : -4.8) * dt, 0, 1);
+    focus.t = clamp(focus.t + (focus.open ? 1.75 : -2.6) * dt, 0, 1);
     if (!focus.open && focus.t <= 0) focus = null;
+  }
+
+  /* 粒子扩散：打开照片时炸开，关闭时收拢 */
+  const bTarget = (focus && focus.open) ? 1 : 0;
+  const bSpeed = bTarget > burst ? 3.0 : 1.8;
+  burst = clamp(burst + Math.sign(bTarget - burst) * bSpeed * dt, 0, 1);
+  if (Math.abs(bTarget - burst) < 0.004) burst = bTarget;
+
+  /* 扩散时整棵树跟着转起来 */
+  if (focus && focus.open) yaw -= 6.5 * burst * dt;
+
+  if (DBG_FREEZE !== null && focus){        // 调试：?photo=1&freeze=0.45 定格过渡帧
+    focus.t = DBG_FREEZE;
+    burst = clamp(DBG_FREEZE * 1.15, 0, 1);
   }
 
   ctx.save();
@@ -1358,7 +1409,8 @@ function pickPhoto(p, pad){
 }
 function openPhoto(h){
   if (!h) return;
-  focus = { pi: h.pi, x0: h.x, y0: h.y, r0: Math.max(h.r, 8), t: 0, open: true };
+  focus = { pi: h.pi, x0: h.x, y0: h.y, r0: Math.max(h.r, 8), t: 0, open: true,
+            spin: h.x < CX ? 1 : -1 };
   hoverOrn = null;
   cv.style.cursor = 'zoom-out';
 }
