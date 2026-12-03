@@ -52,20 +52,20 @@ const R      = 196;          // 树底半径
 const HORIZON = 640;
 
 const TL = {
-  liftStart : 2000,
-  liftStop  : 5400,
-  approach  : 6200,
-  growStart : 6200,
-  growEnd   : 9500,
-  burst     : 9500,
-  stripStart: 9400,
-  stripEnd  : 11000,
-  ornStart  : 10300,
+  liftStart : 700,
+  liftStop  : 4100,
+  approach  : 4900,
+  growStart : 4900,
+  growEnd   : 8200,
+  burst     : 8200,
+  stripStart: 8100,
+  stripEnd  : 9700,
+  ornStart  : 9000,
   ornGap    : 118,
   ornCount  : 22,
-  lakeStart : 10800,
-  textStart : 12500,
-  textEnd   : 14700
+  lakeStart : 9500,
+  textStart : 11200,
+  textEnd   : 13400
 };
 
 /* ---------- 工具 ---------- */
@@ -610,6 +610,19 @@ function drawStar(T){
   const R0 = 40 * scale;
   ctx.globalCompositeOperation = 'lighter';
 
+  /* 起飞瞬间的冲击光环 */
+  if (T > TL.liftStart && T < TL.liftStart + 560){
+    const u = (T - TL.liftStart) / 560;
+    const e = easeOutCubic(u);
+    const rr = 16 + 118 * e;
+    ctx.strokeStyle = 'rgba(222,240,255,'+(0.20*(1-u)*(1-u))+')';
+    ctx.lineWidth = 3.2 * (1-u) + 0.5;
+    ctx.beginPath(); ctx.arc(HOVER.x, HOVER.y, rr, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = 'rgba(180,215,255,'+(0.07*(1-u)*(1-u))+')';
+    ctx.lineWidth = 13;
+    ctx.beginPath(); ctx.arc(HOVER.x, HOVER.y, rr, 0, TAU); ctx.stroke();
+  }
+
   /* 水面倒映 */
   if (T < TL.liftStart + 200){
     ctx.save();
@@ -799,7 +812,7 @@ function setHint(){
 }
 setHint();
 window.addEventListener('resize', setHint);
-setTimeout(function(){ hintEl.classList.add('on'); }, 16000);
+setTimeout(function(){ hintEl.classList.add('on'); }, 14000);
 
 resize();
 requestAnimationFrame(frame);
