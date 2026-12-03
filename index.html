@@ -250,7 +250,7 @@ for (let i = 0; i < (MOBILE?70:96); i++){
                flare: Math.random() < 0.16 });
 }
 /* ---------- 银河背景（一次性烘焙到离屏画布） ---------- */
-const GAL = { cx: W * 0.50, cy: 232, angle: -0.42, halfLen: 1150 };
+const GAL = { cx: W * 0.50, cy: 248, angle: -0.42, halfLen: 1780 };
 const bgCanvas = document.createElement('canvas');
 bgCanvas.width = W; bgCanvas.height = HORIZON + 4;
 
@@ -268,6 +268,8 @@ bgCanvas.width = W; bgCanvas.height = HORIZON + 4;
   const ca = Math.cos(GAL.angle), sa = Math.sin(GAL.angle);
   const P = (along, across)=>({ x: GAL.cx + ca * along - sa * across,
                                  y: GAL.cy + sa * along + ca * across });
+  /* 带内横向分布：中间密、边缘稀，接近正态 */
+  const AC = (m)=>((Math.random() + Math.random() + Math.random() - 1.5) / 1.5) * m;
 
   function blob(x, y, rx, ry, rot, c, a){
     g.save();
@@ -283,34 +285,31 @@ bgCanvas.width = W; bgCanvas.height = HORIZON + 4;
 
   /* 1) 弥散星云：大量小斑叠出雾状，不带硬边 */
   g.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 130; i++){
-    const p = P(lerp(-GAL.halfLen, GAL.halfLen, Math.random()),
-                rand(-1, 1) * rand(8, 150) * (0.45 + Math.random()));
+  for (let i = 0; i < 175; i++){
+    const p = P(lerp(-GAL.halfLen, GAL.halfLen, Math.random()), AC(200));
     const pick = Math.random();
     const c = pick < 0.46 ? '104,138,255' : (pick < 0.78 ? '166,146,255'
             : (pick < 0.92 ? '255,182,228' : '96,224,206'));
-    blob(p.x, p.y, rand(55, 150), rand(30, 90), rand(-0.5, 0.5), c, rand(0.020, 0.048));
+    blob(p.x, p.y, rand(86, 220), rand(48, 128), rand(-0.5, 0.5), c, rand(0.014, 0.030));
   }
 
   /* 1b) 三块大范围柔光，把零散小斑连成一条银河 */
-  for (const q of [{a: -560, w: 520, al: 0.030}, {a: 40, w: 620, al: 0.038}, {a: 620, w: 520, al: 0.026}]){
+  for (const q of [{a: -840, w: 820, al: 0.030}, {a: 60, w: 960, al: 0.038}, {a: 940, w: 820, al: 0.026}]){
     const p = P(q.a, 0);
-    blob(p.x, p.y, q.w, q.w * 0.26, GAL.angle, '150,170,255', q.al);
+    blob(p.x, p.y, q.w, q.w * 0.30, GAL.angle, '150,170,255', q.al);
   }
 
   /* 2) 核心：成团小亮斑，做出颗粒与团块感 */
-  for (let i = 0; i < 180; i++){
-    const p = P(lerp(-GAL.halfLen * 0.9, GAL.halfLen * 0.9, Math.random()),
-                rand(-1, 1) * rand(2, 46));
-    blob(p.x, p.y, rand(20, 62), rand(11, 40), rand(-0.4, 0.4), '230,238,255', rand(0.020, 0.050));
+  for (let i = 0; i < 430; i++){
+    const p = P(lerp(-GAL.halfLen * 0.94, GAL.halfLen * 0.94, Math.random()), AC(92));
+    blob(p.x, p.y, rand(16, 62), rand(9, 38), rand(-0.4, 0.4), '230,238,255', rand(0.024, 0.058));
   }
 
   /* 3) 尘埃暗纹：小片碎块，把亮带切得不均匀 */
   g.globalCompositeOperation = 'source-over';
-  for (let i = 0; i < 140; i++){
-    const p = P(lerp(-GAL.halfLen, GAL.halfLen, Math.random()),
-                rand(-1, 1) * rand(0, 74));
-    blob(p.x, p.y, rand(24, 105), rand(7, 24), rand(-0.9, 0.9), '3,4,12', rand(0.07, 0.24));
+  for (let i = 0; i < 250; i++){
+    const p = P(lerp(-GAL.halfLen, GAL.halfLen, Math.random()), AC(112));
+    blob(p.x, p.y, rand(30, 138), rand(8, 30), rand(-0.9, 0.9), '3,4,12', rand(0.09, 0.27));
   }
 
   /* 4) 星点：直接盖光点贴图，密度换细节 */
@@ -321,29 +320,27 @@ bgCanvas.width = W; bgCanvas.height = HORIZON + 4;
     g.globalAlpha = a;
     g.drawImage(SPR[(Math.random() * SPR.length) | 0], x - d/2, y - d/2, d, d);
   }
-  const NB = MOBILE ? 1500 : 2800;
+  const NB = MOBILE ? 2400 : 4600;
   for (let i = 0; i < NB; i++){
     let p;
-    if (Math.random() < 0.72){
-      p = P(lerp(-GAL.halfLen, GAL.halfLen, Math.random()),
-            rand(-1, 1) * rand(2, 115) * (0.35 + 0.9 * Math.random()));
+    if (Math.random() < 0.74){
+      p = P(lerp(-GAL.halfLen, GAL.halfLen, Math.random()), AC(150));
     } else {
       p = { x: rand(0, W), y: rand(0, HORIZON) };
     }
     if (p.x < -6 || p.x > W + 6 || p.y < -6 || p.y > HORIZON + 4) continue;
     const q = Math.random();
     dot(p.x, p.y,
-        q < 0.88 ? rand(0.28, 0.72) : (q < 0.98 ? rand(0.78, 1.30) : rand(1.40, 2.10)),
-        rand(0.18, 0.72));
+        q < 0.88 ? rand(0.28, 0.72) : (q < 0.98 ? rand(0.78, 1.34) : rand(1.40, 2.20)),
+        rand(0.22, 0.82));
   }
 
   /* 5) 星团：几处密集小星群 */
-  for (let k = 0; k < 18; k++){
-    const c0 = P(lerp(-GAL.halfLen * 0.86, GAL.halfLen * 0.86, Math.random()),
-                 rand(-1, 1) * rand(4, 60));
-    for (let i = 0; i < 54; i++){
+  for (let k = 0; k < 30; k++){
+    const c0 = P(lerp(-GAL.halfLen * 0.88, GAL.halfLen * 0.88, Math.random()), AC(110));
+    for (let i = 0; i < 58; i++){
       const ang = Math.random() * TAU;
-      const rr = Math.pow(Math.random(), 0.55) * rand(5, 32);
+      const rr = Math.pow(Math.random(), 0.55) * rand(6, 42);
       const x = c0.x + Math.cos(ang) * rr, y = c0.y + Math.sin(ang) * rr * 0.72;
       if (y < 0 || y > HORIZON || x < 0 || x > W) continue;
       dot(x, y, rand(0.30, 0.90), rand(0.22, 0.75));
@@ -395,11 +392,11 @@ function drawSky(T){
   ctx.translate(GAL.cx + drift, GAL.cy);
   ctx.rotate(GAL.angle);
   ctx.scale(1, 0.26);
-  const ngl = ctx.createRadialGradient(0, 0, 0, 0, 0, 620);
-  ngl.addColorStop(0, 'rgba(152,176,255,0.22)');
+  const ngl = ctx.createRadialGradient(0, 0, 0, 0, 0, 880);
+  ngl.addColorStop(0, 'rgba(152,176,255,0.20)');
   ngl.addColorStop(1, 'rgba(120,150,255,0)');
   ctx.fillStyle = ngl;
-  ctx.beginPath(); ctx.arc(0, 0, 620, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(0, 0, 880, 0, TAU); ctx.fill();
   ctx.restore();
 
   ctx.globalAlpha = 1;
@@ -420,13 +417,13 @@ function drawLake(T){
   ctx.translate(CX * 0.98, HORIZON + 30);
   ctx.rotate(0.05);
   ctx.scale(1, 0.22);
-  for (let i = 0; i < 14; i++){
-    const bx = (i - 6.5) * 190;
-    const grd2 = ctx.createRadialGradient(bx, 0, 0, bx, 0, 200);
-    grd2.addColorStop(0, 'rgba(122,152,238,0.055)');
+  for (let i = 0; i < 20; i++){
+    const bx = (i - 9.5) * 196;
+    const grd2 = ctx.createRadialGradient(bx, 0, 0, bx, 0, 268);
+    grd2.addColorStop(0, 'rgba(122,152,238,0.050)');
     grd2.addColorStop(1, 'rgba(122,152,238,0)');
     ctx.fillStyle = grd2;
-    ctx.beginPath(); ctx.arc(bx, 0, 200, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(bx, 0, 268, 0, TAU); ctx.fill();
   }
   ctx.restore();
 
