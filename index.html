@@ -735,21 +735,11 @@ function drawRibbon(T){
   const baseA = (0.56 + 0.44 * spd) * fadeAll * ramp;
   const maxS = cl[cl.length-1].s || 1;
 
-  /* ⑤ 沿法向摆动一条曲线 → 一条螺旋 */
+  /* ⑤ 直接取平滑后的轨迹点 → 一条笔直的光带，不再左右摆动 */
   const A = [];
   for (let i = 0; i < cl.length; i++){
     const c = cl[i];
-    const a0 = cl[Math.max(0, i-1)], a1 = cl[Math.min(cl.length-1, i+1)];
-    let tx = a1.x - a0.x, ty = a1.y - a0.y;
-    const tl = Math.hypot(tx, ty) || 1;
-    tx /= tl; ty /= tl;
-    const nx = -ty, ny = tx;
-    const u = c.s / maxS;
-    const amp = (1.8 + 10.0 * Math.pow(u, 0.75)) * twist;
-    const ph = c.s * TURN + T * 0.0034;
-    const w = Math.cos(ph);                       // 前后面 → 亮度/粗细起伏
-    const o1 = amp * w;
-    A.push({ x: c.x + nx * o1, y: c.y + ny * o1, z: w, u: u });
+    A.push({ x: c.x, y: c.y, z: 0.9, u: c.s / maxS });
   }
 
   ctx.globalCompositeOperation = 'lighter';
@@ -771,9 +761,9 @@ function drawRibbon(T){
   };
 
   /* ⑥ 三层：柔光晕 → 中层 → 亮芯 */
-  strand(A, 16.0, '255,186,98', 0.23, 0.26);
-  if (!MOBILE) strand(A, 7.2, '255,218,146', 0.56, 0.44);
-  strand(A, 3.1, '255,250,234', 0.94, 0.30);
+  strand(A, 17.0, '255,186,98', 0.30, 0);
+  if (!MOBILE) strand(A, 8.0, '255,218,146', 0.66, 0);
+  strand(A, 3.4, '255,250,234', 0.98, 0);
 
   /* ⑦ 尾部星砂，收尾不硬切 */
   for (let k = 0; k < 5; k++){
