@@ -2079,6 +2079,8 @@ bgmBtn.addEventListener('click', function(e){ e.stopPropagation(); bgmToggle(); 
 document.addEventListener('pointerdown', bgmKick, {passive:true});
 document.addEventListener('keydown', bgmKick);
 window.addEventListener('load', function(){ bgmTried = true; if (bgmOn && !bgmMissing) bgmPlay(); });
+/* 加载完成后自动开始逐张播放照片（等开场 13.4 秒走完） */
+window.addEventListener('load', function(){ setTimeout(function(){ if (!focus) openPiBy(0); }, 13400); });
 bgmIcon();
 if (/[?&]bgmPlay=1/.test(location.search)){ bgmTried = true; bgmPlay(); }
 
