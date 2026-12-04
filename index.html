@@ -1786,7 +1786,7 @@ function frame(now){
 
   photoHits.length = 0;
   if (focus){
-    focus.t = clamp(focus.t + (focus.open ? 2.0 : -2.0) * dt, 0, 1);     // 打开 / 关闭各约 0.5 秒
+    focus.t = clamp(focus.t + (focus.open ? 1.25 : -2.0) * dt, 0, 1);    // 打开约 0.8 秒 / 关闭约 0.5 秒
     if (focus.swapP < 1) focus.swapP = Math.min(1, focus.swapP + dt / SS_FADE);
     if (focus.open && focus.t >= 1 && !focus.paused){                    // 停满 2 秒就飞回去
       focus.hold += dt;
