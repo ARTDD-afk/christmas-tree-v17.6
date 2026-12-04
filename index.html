@@ -19,7 +19,7 @@
 </head>
 <body>
 <div id="stage"><canvas id="c"></canvas></div>
-<div id="hint">轻触画面可重播</div>
+<div id="hint">点树上的照片可以放大</div>
 <script>
 (function(){
 "use strict";
@@ -1663,6 +1663,13 @@ const qs = new URLSearchParams(location.search);
 if (qs.get('t')) seekTo = parseFloat(qs.get('t')) || 0;
 if (qs.get('r')) yaw = parseFloat(qs.get('r')) || 0;   // 调试 / 分享时固定视角
 if (qs.get('z')) zoom = clamp(parseFloat(qs.get('z')) || 1, 1, 1.6);
+
+/* 星轨入场动画只在这个标签页第一次进入时播；之后再进来直接落在成片状态 */
+const SEEN_KEY = 'ct_intro_played';
+let seenIntro = false;
+try { seenIntro = sessionStorage.getItem(SEEN_KEY) === '1'; } catch(_){}
+if (seenIntro && !qs.get('t') && qs.get('replay') === null) seekTo = 20000;
+try { sessionStorage.setItem(SEEN_KEY, '1'); } catch(_){}
 const DBG_FREEZE = qs.get('freeze') !== null ? clamp(parseFloat(qs.get('freeze')) || 0, 0, 1) : null;
 if (qs.get('photo')) setTimeout(function(){        // 调试：?photo=1 直接展开第一张
   if (photoHits.length) openPhoto(photoHits[0]);
@@ -1733,13 +1740,7 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 
-function replay(){
-  startAt = performance.now();
-  seekTo = 0;
-  document.getElementById('hint').classList.remove('on');
-}
-
-/* ---------- 手势：拖动旋转 · 双指/滚轮缩放 · 点照片放大 · 空白处重播 ---------- */
+/* ---------- 手势：拖动旋转 · 双指/滚轮缩放 · 点照片放大（入场动画只播一次） ---------- */
 const ROT_K = 3.0;                      // 拖过整个画面宽度约转 3 弧度
 function canvasScale(){ return cv.clientWidth || W; }
 
@@ -1828,7 +1829,6 @@ function endPointer(e){
       if (focus){ closePhoto(); return; }
       const hit = pickPhoto(toLogical(e), 1.5);
       if (hit){ openPhoto(hit); return; }
-      replay();
     }
   }
 }
@@ -1842,7 +1842,6 @@ cv.addEventListener('wheel', function(e){
 
 window.addEventListener('keydown', function(e){
   if (e.key === 'Escape'){ closePhoto(); return; }
-  if (e.key === ' '){ if (!focus) replay(); return; }
   if (focus) return;
   if (e.key === 'ArrowLeft'){ yaw += 0.12; yawVel = 0; }
   else if (e.key === 'ArrowRight'){ yaw -= 0.12; yawVel = 0; }
@@ -1854,7 +1853,7 @@ const hintEl = document.getElementById('hint');
 function setHint(){
   const portrait = window.innerHeight > window.innerWidth * 1.05;
   hintEl.textContent = portrait ? '建议横屏观看 · 拖动旋转 · 点照片放大'
-                                : '缓慢自转中 · 拖动旋转 · 双指缩放 · 点树上照片放大 · 空白处重播';
+                                : '缓慢自转中 · 拖动旋转 · 双指缩放 · 点树上照片放大';
   if (portrait) hintEl.classList.add('on');
 }
 setHint();
