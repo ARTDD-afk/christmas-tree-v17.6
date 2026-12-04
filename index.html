@@ -1391,6 +1391,188 @@ function drawDust(T){
   ctx.globalCompositeOperation = 'source-over';
 }
 
+/* ---------- 圣诞雪橇：4 只麋鹿拉圣诞老人，从右往左掠过天空，拖一条雪白粒子轨迹 ---------- */
+const SL = { start: 8600, dur: 12000, period: 28000, y: 112, scale: 0.90 };
+function hash1(n){ const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+
+/* 一只奔跑的麋鹿（朝左），原点在身体中心 */
+function deerPath(g, ph, i){
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (let k = 0; k < 4; k++){
+    const front = k < 2;
+    const hx = front ? -16 : 16;
+    const a  = ph + (front ? 0 : Math.PI) + k * 0.42 + i * 0.4;
+    const sw = Math.sin(a);
+    const lift = Math.max(0, Math.sin(a + 1.2));
+    const kx = hx + sw * 9;
+    const ky = 16 + lift * 1.5;
+    const fx = hx + sw * 17 - (front ? 3 : -3);
+    const fy = 33 - lift * 13;
+    g.lineWidth = 4.2;
+    g.beginPath();
+    g.moveTo(hx, 3); g.lineTo(kx, ky); g.lineTo(fx, fy);
+    g.stroke();
+    g.lineWidth = 3;
+    g.beginPath(); g.moveTo(fx, fy); g.lineTo(fx - 2.4, fy + 2.6); g.stroke();
+  }
+  g.beginPath(); g.ellipse(0, 0, 25, 12, -0.05, 0, TAU); g.fill();
+  g.lineWidth = 12;
+  g.beginPath(); g.moveTo(-13, -4); g.quadraticCurveTo(-25, -14, -33, -25); g.stroke();
+  g.beginPath(); g.ellipse(-37, -28, 10.5, 6.2, -0.22, 0, TAU); g.fill();
+  g.beginPath(); g.ellipse(-47, -26, 6, 4.2, -0.22, 0, TAU); g.fill();
+  g.beginPath(); g.moveTo(-35, -32); g.lineTo(-31, -42); g.lineTo(-42, -34); g.closePath(); g.fill();
+  g.lineWidth = 2.2;
+  g.beginPath();
+  g.moveTo(-37, -33); g.quadraticCurveTo(-39, -43, -48, -50);
+  g.moveTo(-43, -43); g.lineTo(-52, -46);
+  g.moveTo(-33, -34); g.quadraticCurveTo(-31, -45, -23, -50);
+  g.moveTo(-27, -45); g.lineTo(-18, -47);
+  g.stroke();
+  g.lineWidth = 3;
+  g.beginPath(); g.moveTo(24, -4); g.quadraticCurveTo(31, -9, 31, -16); g.stroke();
+}
+
+/* 雪橇 + 圣诞老人，原点在雪橇中心 */
+function sleighPath(g, beard){
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.beginPath();
+  g.moveTo(-54, -6);
+  g.bezierCurveTo(-46, -16, -22, -21, 4, -21);
+  g.lineTo(28, -21);
+  g.lineTo(32, -40);
+  g.quadraticCurveTo(44, -43, 45, -26);
+  g.lineTo(46, -4);
+  g.quadraticCurveTo(24, 8, -18, 8);
+  g.quadraticCurveTo(-42, 7, -54, -6);
+  g.closePath();
+  g.fill();
+  g.lineWidth = 4.6;
+  g.beginPath();
+  g.moveTo(-54, -6);
+  g.bezierCurveTo(-70, -12, -76, -26, -62, -30);
+  g.stroke();
+  g.lineWidth = 3.6;
+  g.beginPath();
+  g.moveTo(-62, 13);
+  g.bezierCurveTo(-26, 20, 30, 20, 54, 13);
+  g.stroke();
+  g.beginPath(); g.moveTo(54, 13); g.quadraticCurveTo(66, 11, 64, 1); g.stroke();
+  g.lineWidth = 2.8;
+  g.beginPath();
+  g.moveTo(-38, 12); g.lineTo(-36, 2);
+  g.moveTo(38, 12);  g.lineTo(36, 0);
+  g.stroke();
+  /* 圣诞老人 */
+  g.beginPath(); g.ellipse(-2, -30, 14, 13, -0.15, 0, TAU); g.fill();
+  g.lineWidth = 4;
+  g.beginPath(); g.moveTo(-1, -34); g.quadraticCurveTo(-16, -34, -22, -26); g.stroke();
+  g.beginPath(); g.arc(-11, -45, 7.2, 0, TAU); g.fill();
+  g.beginPath();
+  g.moveTo(-19, -48);
+  g.quadraticCurveTo(-23, -60, -8, -61);
+  g.quadraticCurveTo(2, -60, -2, -49);
+  g.closePath();
+  g.fill();
+  g.beginPath(); g.arc(-15, -62, 3.6, 0, TAU); g.fill();
+  if (beard){
+    g.fillStyle = beard;
+    g.beginPath();
+    g.moveTo(-17, -44);
+    g.quadraticCurveTo(-19, -30, -8, -31);
+    g.quadraticCurveTo(-7, -40, -17, -44);
+    g.closePath();
+    g.fill();
+  }
+  /* 礼物袋 */
+  g.beginPath(); g.ellipse(30, -30, 12, 10, 0.3, 0, TAU); g.fill();
+  g.beginPath(); g.moveTo(24, -39); g.quadraticCurveTo(30, -44, 36, -39); g.closePath(); g.fill();
+}
+
+function drawSleigh(T){
+  const lt = T - SL.start;
+  if (lt < 0) return;
+  const cyc = lt % SL.period;
+  if (cyc > SL.dur) return;
+  const u    = cyc / SL.dur;
+  const s    = SL.scale * (MOBILE ? 0.84 : 1);
+  const fade = clamp(Math.min(u / 0.07, (1 - u) / 0.09), 0, 1);
+  if (fade <= 0.01) return;
+  const px = lerp(W + 380, -500, u);
+  const py = SL.y + Math.sin(u * TAU * 1.1 + 0.4) * 9 - Math.sin(u * Math.PI) * 12;
+  const ph = cyc * 0.011;
+
+  /* ① 雪白粒子轨迹：沿航线回溯取样，纯函数，?t= 定格也一致 */
+  ctx.globalCompositeOperation = 'lighter';
+  const NP2 = MOBILE ? 70 : 110;
+  for (let i = 1; i <= NP2; i++){
+    const tt = cyc - i * 42;
+    if (tt < 0) break;
+    const uu = tt / SL.dur;
+    const gx = lerp(W + 380, -500, uu) + 150 * s;
+    const gy = SL.y + Math.sin(uu * TAU * 1.1 + 0.4) * 9 - Math.sin(uu * Math.PI) * 12 - 4 * s;
+    const jx = (hash1(i) * 2 - 1) * 13;
+    const jy = (hash1(i + 57) * 2 - 1) * 15 + i * 0.30;
+    const k  = 1 - i / NP2;
+    const d  = (2.0 + 5.2 * k) * (0.7 + 0.6 * hash1(i + 91)) * s * 3.6;
+    ctx.globalAlpha = fade * clamp(0.88 * k + 0.10, 0, 1);
+    ctx.drawImage(i % 3 === 0 ? SP.ice : SP.snow, gx + jx - d / 2, gy + jy - d / 2, d, d);
+    if (i % 6 === 0){
+      const d2 = d * 2.4;
+      ctx.globalAlpha = fade * 0.16 * k;
+      ctx.drawImage(SP.snow, gx + jx - d2 / 2, gy + jy - d2 / 2, d2, d2);
+    }
+  }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+
+  /* ② 雪橇队 */
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.scale(s, s);
+  ctx.translate(172, 0);
+  ctx.globalAlpha = fade;
+
+  /* 柔和暖光 */
+  ctx.globalCompositeOperation = 'lighter';
+  const gl = ctx.createRadialGradient(10, -20, 0, 10, -20, 280);
+  gl.addColorStop(0,    'rgba(255,228,176,.18)');
+  gl.addColorStop(0.45, 'rgba(255,206,132,.07)');
+  gl.addColorStop(1,    'rgba(255,190,110,0)');
+  ctx.fillStyle = gl;
+  ctx.beginPath(); ctx.arc(10, -20, 280, 0, TAU); ctx.fill();
+
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle   = 'rgba(255,240,210,.94)';
+  ctx.strokeStyle = 'rgba(255,240,210,.94)';
+
+  /* 缰绳 */
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(255,222,168,.55)';
+  ctx.beginPath();
+  ctx.moveTo(-58, -10);
+  ctx.bezierCurveTo(-170, -22, -310, -24, -432, -8);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,240,210,.94)';
+
+  const dx = [-392, -302, -212, -122];
+  for (let i = 0; i < dx.length; i++){
+    ctx.save();
+    ctx.translate(dx[i], -2 + Math.sin(ph + i * 0.55) * 3);
+    ctx.rotate(Math.sin(ph + i * 0.55) * 0.05);
+    deerPath(ctx, ph, i);
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.scale(0.94, 0.94);
+  sleighPath(ctx, 'rgba(255,252,242,.96)');
+  ctx.restore();
+
+  ctx.restore();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+}
+
 /* ---------- 花体字 ---------- */
 function drawText(T){
   if (T < TL.textStart) return;
@@ -1526,6 +1708,7 @@ function frame(now){
     ctx.translate(-CX, -H * 0.5);
   }
   drawSky(T);
+  drawSleigh(T);          // 麋鹿雪橇掠过天空（在树前面之后、树之前）
   drawDust(T);
   drawLake(T);
   drawRibbon(T);
