@@ -158,8 +158,8 @@ let burst = 0;                          // 点照片时的粒子扩散量 0→1
 
 /* 照片起飞时的渐变粒子：一粒粒子随生命期从暖金渐变成玫瑰 / 紫 / 冰蓝 */
 const FOW_MAXW = 0.34;                  // 放大后卡片最大宽度（屏宽比例；原来是 0.66，现在缩一半）
-const SS_HOLD  = 2.8;                   // 幻灯片：每张停留 2.8 秒
-const SS_FADE  = 0.34;                  // 幻灯片：换张时交叉淡入的时长
+const SS_HOLD  = 2.0;                   // 播放：每张停留 2 秒
+const SS_FADE  = 0.34;                  // 手动 ←→ 换张时的交叉淡入时长
 SP.rose   = glowSprite('255,148,170');
 SP.violet = glowSprite('180,156,255');
 SP.aqua   = glowSprite('150,236,255');
@@ -1482,22 +1482,12 @@ function drawFocus(){
     card(x, y, w, w * pcm.ar, rot, 1 - focus.swapP, 0, null, false, photoImgs[focus.prevPi]);
   }
 
-  /* ⑥ 播放状态 + 操作提示 */
+  /* ⑥ 停留进度（只在卡片下方一条细线，不加文字） */
   if (e > 0.88){
     const ia = (e - 0.88) / 0.12;
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = ia;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const idx = ((focus.pi % PHOTOS.length) + PHOTOS.length) % PHOTOS.length + 1;
-    ctx.fillStyle = 'rgba(255,236,200,.82)';
-    ctx.font = '600 16px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
-    ctx.fillText(idx + ' / ' + PHOTOS.length + '　·　' + (focus.paused ? '❚❚ 已暂停' : '▶ 自动循环播放'), CX, y - h/2 - 36);
-    ctx.fillStyle = 'rgba(255,236,200,.45)';
-    ctx.font = '500 12.5px -apple-system,"PingFang SC","Microsoft YaHei",sans-serif';
-    ctx.fillText('点照片 暂停/继续　·　← → 换一张　·　点空白处或 Esc 关闭', CX, y - h/2 - 15);
-    /* 当前这张的停留进度 */
-    const bw = Math.min(w, 240), bx = CX - bw/2, by = y + h/2 + 14;
+    const bw = Math.min(w, 240), bx = CX - bw/2, by = y + h/2 + 16;
     ctx.fillStyle = 'rgba(255,236,200,.14)';
     ctx.fillRect(bx, by, bw, 2);
     ctx.fillStyle = 'rgba(255,228,176,.60)';
@@ -1782,13 +1772,20 @@ function frame(now){
 
   photoHits.length = 0;
   if (focus){
-    focus.t = clamp(focus.t + (focus.open ? 0.55 : -1.45) * dt, 0, 1);   // 打开约 1.8 秒（原来 0.57 秒）
+    focus.t = clamp(focus.t + (focus.open ? 0.55 : -1.45) * dt, 0, 1);   // 打开约 1.8 秒
     if (focus.swapP < 1) focus.swapP = Math.min(1, focus.swapP + dt / SS_FADE);
-    if (focus.open && focus.t >= 1 && !focus.paused){                    // 落定后按顺序自动循环
+    if (focus.open && focus.t >= 1 && !focus.paused){                    // 停满 2 秒就飞回去
       focus.hold += dt;
-      if (focus.hold >= SS_HOLD){ focus.hold = 0; stepPhoto(1); }
+      if (focus.hold >= SS_HOLD){ focus.hold = 0; closePhoto(true); }
     }
-    if (!focus.open && focus.t <= 0) focus = null;
+    if (!focus.open && focus.t <= 0){                                    // 收完：排下一张
+      if (focus.auto && focus.pendNext !== null){ autoPi = focus.pendNext; autoWait = 0.35; }
+      focus = null;
+    }
+  }
+  if (autoPi >= 0 && !focus){                                            // 打开下一张
+    autoWait -= dt;
+    if (autoWait <= 0){ const pNx = autoPi; autoPi = -1; openPiBy(pNx); }
   }
 
   /* 粒子扩散：打开照片时炸开，关闭时收拢 */
@@ -1800,7 +1797,7 @@ function frame(now){
   updateFocusParts(dt);                   // 渐变粒子：发射 + 运动
 
   /* 扩散时整棵树跟着转起来 */
-  if (focus && focus.open) yaw -= 6.5 * burst * (1 - clamp(focus.t / 0.78, 0, 1)) * dt;   // 转起来后逐渐收住，避免长时间空转
+  if (focus && focus.open) yaw -= 2.6 * burst * (1 - clamp(focus.t / 0.78, 0, 1)) * dt;   // 轻轻转一点，播放时不至于晕
 
   if (DBG_FREEZE !== null && focus){        // 调试：?photo=1&freeze=0.45 定格过渡帧
     focus.t = DBG_FREEZE;
@@ -1860,9 +1857,17 @@ function openPhoto(h){
   if (!h) return;
   focus = { pi: h.pi, o: h.o, x0: h.x, y0: h.y, r0: Math.max(h.r, 8), t: 0, open: true,
             spin: h.x < CX ? 1 : -1,
-            hold: 0, paused: false, swapP: 1, prevPi: null };   // 打开即进入「全部照片按顺序自动循环」
+            hold: 0, paused: false, swapP: 1, prevPi: null,
+            auto: true, pendNext: null };   // 打开即进入「全部照片逐张 打开→关闭」的循环
   hoverOrn = null;
   cv.style.cursor = 'zoom-out';
+}
+/* 直接按序号起飞（播放用）：位置取该张照片在树上的枝头 */
+function openPiBy(i){
+  const o = orn.find(function(v){ return v.pi === i; });
+  if (!o) return;
+  const pr = proj(o.ang, o.r, o.t);
+  openPhoto({ pi: i, o: o, x: pr.x, y: pr.y + o.jy, r: Math.max(o.size * 0.96, 10) });
 }
 /* 换一张：dir = ±1，按顺序循环，不退出 */
 function stepPhoto(dir){
@@ -1880,13 +1885,22 @@ function cardAt(p){
   return Math.abs(p.x - CX) <= cm.w / 2 + pad && Math.abs(p.y - H * 0.46) <= cm.h / 2 + pad;
 }
 function togglePause(){
-  if (!focus) return;
+  if (!focus || !focus.open) return;    // 只在卡片展开时生效
   focus.paused = !focus.paused;
   focus.hold = 0;
 }
-function closePhoto(){
-  if (focus) { focus.open = false; cv.style.cursor = 'grab'; }
+function closePhoto(autoNext){
+  if (focus){
+    focus.pendNext = autoNext ? (focus.pi + 1) % PHOTOS.length : null;
+    focus.open = false;
+    focus.auto = !!autoNext;
+    cv.style.cursor = 'grab';
+  } else if (!autoNext){
+    autoPi = -1;                        // 手动关闭时取消待播
+  }
 }
+/* 自动播放：上一张收完之后等一小会儿再开下一张 */
+let autoPi = -1, autoWait = 0;
 
 cv.addEventListener('pointerdown', function(e){
   ptrs.set(e.pointerId, {x: e.clientX, y: e.clientY});
